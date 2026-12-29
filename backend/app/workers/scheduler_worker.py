@@ -57,6 +57,7 @@ def build_job_registry() -> list[Job]:
     from app.services.campaign_audit import run_daily_campaign_audit
     from app.services.kyc_reminder_service import send_pending_kyc_reminders
     from app.services.marketing_service import process_marketing_sequences
+    from app.services.payout_service import settle_unanswered_payouts
     from app.services.recurring_charge_service import process_recurring_charges
     from app.services.spending import send_receipt_reminders
 
@@ -90,6 +91,12 @@ def build_job_registry() -> list[Job]:
             name="Nudge Organizers To Post Spending Receipts",
             func=send_receipt_reminders,
             trigger=CronTrigger(hour=9, minute=0, timezone="UTC"),
+        ),
+        Job(
+            id="settle_unanswered_payouts",
+            name="Check Payouts The Gateway Never Answered",
+            func=settle_unanswered_payouts,
+            trigger=CronTrigger(minute="*/10", timezone="UTC"),
         ),
     ]
 

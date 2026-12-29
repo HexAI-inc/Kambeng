@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from datetime import UTC, datetime, date, timedelta
+from typing import NamedTuple
 import uuid, time
 from app.models.payout import Payout
 from app.models.organization import WithdrawalRequest, WithdrawalRequestStatus
@@ -49,7 +50,12 @@ from app.services.payment_reconciliation import (
 from app.services.campaign_audit import adjustments_by_campaign, payout_debit, stored_total_is_backed
 from app.services.fees import withdrawal_fee
 from app.services.money import floor_dalasi, split_whole_dalasi
-from app.services.payout_service import apply_payout_status, normalize_gateway_status
+from app.services.payout_service import find_unanswered_payout, resume_payout, send_payout, settle_payout
+from app.services.promotions import (
+    WithdrawalWaiverResult,
+    record_withdrawal_waiver_application,
+    resolve_withdrawal_fee_waiver,
+)
 from app.core.logging_config import get_logger
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
@@ -65,6 +71,7 @@ async def get_campaign_withdrawal_summary(
         select(Payout)
         .where(Payout.campaign_id == campaign.id)
         .order_by(Payout.created_at.desc())
+        .execution_options(populate_existing=True)
     )
     payouts = list(payouts_result.scalars().all())
     # A withdrawal spends its full gross: the HexAI fee and Kambeng's commission
@@ -461,6 +468,21 @@ async def withdraw_funds(
     becomes a WithdrawalRequest instead (status PENDING_APPROVAL) and no
     money moves until another manager approves it."""
     campaign = await _load_campaign_for_withdrawal(db, payout_req.campaign_id, current_user)
+
+    # Asking again for a withdrawal the gateway never answered continues that
+    # one. Checked first: it already holds the balance.
+    _, payout_number, payout_name = await _resolve_payee(db, campaign, current_user)
+    unanswered = await find_unanswered_payout(
+        db, campaign_id=campaign.id, gross_amount=payout_req.amount, recipient_wave_number=payout_number,
+    )
+    if unanswered:
+        try:
+            confirmed = await resume_payout(db, unanswered, hexai_service, recipient_name=payout_name)
+        except HexAIGatewayError as e:
+            raise _gateway_refusal(e)
+        if unanswered.status != "FAILED":
+            return _withdrawal_response(unanswered, payout_req.amount, confirmed=confirmed)
+
     await _check_balance(db, campaign, payout_req.amount)
 
     organization = campaign.organization if campaign.organization_id else None
@@ -504,16 +526,8 @@ async def withdraw_funds(
     return await execute_withdrawal(db, campaign, payout_req.amount, requested_by=current_user)
 
 
-async def execute_withdrawal(
-    db: AsyncSession,
-    campaign: Campaign,
-    amount: float,
-    *,
-    requested_by: User,
-    approved_by: User | None = None,
-) -> dict:
-    """Send the payout. Callers have already run _load_campaign_for_withdrawal
-    and _check_balance for the requester (and the approver, when there is one)."""
+async def _resolve_payee(db: AsyncSession, campaign: Campaign, requested_by: User) -> tuple[User, str, str | None]:
+    """(campaign owner, wave number in +220 form, recipient name)."""
     owner = (await db.execute(select(User).where(User.id == campaign.user_id))).scalars().first() or requested_by
     # Money never goes to whoever clicked: it goes to the organization's
     # verified payout number, or else the campaign owner's own number.
@@ -524,11 +538,54 @@ async def execute_withdrawal(
         )).scalars().first() or owner
     payout_number, payout_name, _ = resolve_payout_destination(campaign, payee)
 
-    # 4. Calculate fee breakdown — check for an active fee waiver first
-    # (Founding Campaigns / NGO onboarding / referral reward). See
-    # app/services/promotions.py for the priority order (no stacking).
-    from app.services.promotions import resolve_withdrawal_fee_waiver
+    formatted_mobile = payout_number.strip()
+    if not formatted_mobile.startswith("+220"):
+        # If they entered 07834351, strip the 0. Otherwise just prepend +220.
+        formatted_mobile = f"+220{formatted_mobile.lstrip('0')}"
+    return owner, formatted_mobile, payout_name
 
+
+def _gateway_refusal(exc: HexAIGatewayError) -> HTTPException:
+    # A permanent validation failure (e.g. amount_not_whole) — resending the
+    # same request cannot succeed, so don't mask it as a 500.
+    return HTTPException(status_code=400, detail=f"Payout Gateway Error: {exc.message}")
+
+
+def _withdrawal_response(payout: Payout, amount_requested: float, *, confirmed: bool, fee_waived: float = 0.0) -> dict:
+    return {
+        "message": (
+            "Withdrawal initiated. Funds are on their way to your Wave account."
+            if confirmed else
+            "Your withdrawal is saved, but the payment gateway hasn't confirmed it yet. "
+            "We'll keep checking and update its status here."
+        ),
+        "client_reference": payout.client_reference,
+        "amount_requested": amount_requested,
+        "gross_amount": payout.gross_amount,
+        "hexai_fee": payout.hexai_fee,
+        "platform_commission": payout.platform_commission,
+        "promo_fee_waived": fee_waived,
+        # Kept in the campaign balance because payouts must be whole dalasi.
+        "sub_dalasi_carried_forward": round(amount_requested - payout.gross_amount, 2),
+        "net_received": payout.net_amount,
+        "wave_number": payout.recipient_wave_number,
+        "status": payout.status,
+    }
+
+
+class WithdrawalAmounts(NamedTuple):
+    gross: float
+    hexai_fee: float
+    platform_commission: float
+    net: float
+    fee_waived: float
+    waiver: WithdrawalWaiverResult
+
+
+async def _withdrawal_amounts(db: AsyncSession, campaign: Campaign, owner: User, amount: float) -> WithdrawalAmounts:
+    """Fee breakdown — checks for an active fee waiver first (Founding
+    Campaigns / NGO onboarding / referral reward). See
+    app/services/promotions.py for the priority order (no stacking)."""
     # Fees are whole dalasi, rounded down (app/services/money.py): with a whole
     # gross in, the net below comes out whole too, and gross == net + fees
     # holds exactly.
@@ -549,27 +606,33 @@ async def execute_withdrawal(
             detail=f"Withdrawal amount too small. After fees ({hexai_fee:.0f} GMD HexAI + {platform_commission:.0f} GMD platform) you would receive less than 1 GMD. Minimum withdrawal: {hexai_fee + platform_commission + 1:.0f} GMD"
         )
 
-    # 4.5 The payment rail refuses payouts carrying butut precision — a net of
+    # The payment rail refuses payouts carrying butut precision — a net of
     # 134.06 is rejected where 134.00 settles — so floor the payout to a whole
     # dalasi. A whole gross and whole fees already give a whole net, so this
     # normally changes nothing; it stays as the guarantee. Where it does bite
     # (a legacy fractional balance), the remainder is not lost: the same amount
     # comes off the gross, so it stays in the campaign's available balance
     # (which is computed from net_amount) and goes out with the next withdrawal.
-    amount_requested = gross_amount
     net_amount, sub_dalasi_remainder = split_whole_dalasi(net_amount)
     gross_amount = round(gross_amount - sub_dalasi_remainder, 2)
+    return WithdrawalAmounts(gross_amount, hexai_fee, platform_commission, net_amount, fee_waived_amount, waiver)
 
-    # 5. Generate Payout Reference
-    client_reference = f"PAYOUT-{int(time.time() * 1000)}"
 
-    # 5.5 Format the Phone Number for Wave (+220)
-    formatted_mobile = payout_number.strip()
-    if not formatted_mobile.startswith("+220"):
-        # If they entered 07834351, strip the 0. Otherwise just prepend +220.
-        formatted_mobile = f"+220{formatted_mobile.lstrip('0')}"
+async def execute_withdrawal(
+    db: AsyncSession,
+    campaign: Campaign,
+    amount: float,
+    *,
+    requested_by: User,
+    approved_by: User | None = None,
+) -> dict:
+    """Save the payout, then send it. Callers have already run
+    _load_campaign_for_withdrawal and _check_balance for the requester (and the
+    approver, when there is one)."""
+    owner, formatted_mobile, payout_name = await _resolve_payee(db, campaign, requested_by)
+    amounts = await _withdrawal_amounts(db, campaign, owner, amount)
 
-    # 5.6 Pre-flight: verify the recipient is a registered Wave user before
+    # Pre-flight: verify the recipient is a registered Wave user before
     # sending, to avoid a failed payout to an unregistered number. Fails
     # open on any gateway/network error — this is a safety net, not a
     # blocker for real money movement — and only hard-blocks on the one
@@ -578,7 +641,7 @@ async def execute_withdrawal(
     verify_data: dict = {}
     try:
         verification = await hexai_service.verify_payout_recipient(
-            mobile=formatted_mobile, name=payout_name, amount=net_amount,
+            mobile=formatted_mobile, name=payout_name, amount=amounts.net,
         )
         verify_data = verification.get("data", {})
     except Exception as exc:
@@ -595,59 +658,49 @@ async def execute_withdrawal(
             extra={"action": "payout_verify_name_mismatch", "user_id": requested_by.id, "gateway_name": verify_data.get("name")},
         )
 
-    # 6. Process Payout with HexAI
-    try:
-        hexai_response, hexai_net_amount = await hexai_service.initiate_payout(
-            requested_amount=net_amount,  # Send the net amount after Kambeng fees
-            recipient_mobile=formatted_mobile,
-            payout_reference=client_reference,
-            recipient_name=payout_name,
+    # One withdrawal per campaign at a time from here to the commit, so the
+    # balance checked is the balance this payout is saved against. No gateway
+    # calls while the row is locked: donations need it too.
+    await db.execute(
+        select(Campaign).where(Campaign.id == campaign.id).with_for_update().execution_options(populate_existing=True)
+    )
+    if approved_by is None:
+        # The same request sent twice at once (a double click).
+        twin = await find_unanswered_payout(
+            db, campaign_id=campaign.id, gross_amount=amounts.gross, recipient_wave_number=formatted_mobile,
         )
-    except HexAIGatewayError as e:
-        # 4xx from the gateway is a permanent validation failure (e.g.
-        # amount_not_whole) — resending the same request cannot succeed, so
-        # pass it straight back to the caller instead of masking it as a 500.
-        http_status = 400 if 400 <= e.status_code < 500 else 502
-        logger.warning(
-            "Payout rejected by gateway",
-            extra={
-                "action": "payout_gateway_rejected",
-                "user_id": requested_by.id,
-                "client_reference": client_reference,
-                "gateway_code": e.code,
-                "gateway_status": e.status_code,
-            },
-        )
-        raise HTTPException(status_code=http_status, detail=f"Payout Gateway Error: {e.message}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Payout Gateway Error: {str(e)}")
+        if twin:
+            return _withdrawal_response(twin, amount, confirmed=False)
+    await _check_balance(db, campaign, amount)
+    # Again, now that a one-time waiver can't be used by another withdrawal here.
+    amounts = await _withdrawal_amounts(db, campaign, owner, amount)
 
-    # 7. Save payout as PENDING — webhook/poll will mark it SUCCEEDED or FAILED
+    # Milliseconds alone repeat when two withdrawals arrive together.
+    client_reference = f"PAYOUT-{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
     new_payout = Payout(
         campaign_id=campaign.id,
         client_reference=client_reference,
-        gross_amount=gross_amount,
-        hexai_fee=hexai_fee,
-        platform_commission=platform_commission,
-        net_amount=net_amount,
-        amount=net_amount,
+        gross_amount=amounts.gross,
+        hexai_fee=amounts.hexai_fee,
+        platform_commission=amounts.platform_commission,
+        net_amount=amounts.net,
+        amount=amounts.net,
         status="PENDING",
-        gateway_transaction_id=(hexai_response or {}).get("data", {}).get("transaction_id"),
+        gateway_requested_at=datetime.now(UTC),
         recipient_wave_number=formatted_mobile,
         requested_by_user_id=requested_by.id,
         approved_by_user_id=approved_by.id if approved_by else None,
     )
     db.add(new_payout)
 
-    # 8. Record in ledger as PENDING
     ledger_entry = TransactionLedger(
         campaign_id=campaign.id,
         transaction_type=TransactionType.WITHDRAWAL,
         status=TransactionStatus.PENDING,
-        gross_amount=gross_amount,
-        hexai_fee=hexai_fee,
-        platform_commission=platform_commission,
-        net_amount=net_amount,
+        gross_amount=amounts.gross,
+        hexai_fee=amounts.hexai_fee,
+        platform_commission=amounts.platform_commission,
+        net_amount=amounts.net,
         external_reference=client_reference,
         description=f"Withdrawal to {formatted_mobile}",
         created_by_user_id=requested_by.id,
@@ -656,19 +709,25 @@ async def execute_withdrawal(
     db.add(ledger_entry)
     await db.flush()
 
-    if waiver.applies:
-        from app.services.promotions import record_withdrawal_waiver_application
-
+    if amounts.waiver.applies:
         await record_withdrawal_waiver_application(
             db,
-            result=waiver,
+            result=amounts.waiver,
             campaign=campaign,
             owner=owner,
             payout=new_payout,
-            fee_waived_amount=fee_waived_amount,
+            fee_waived_amount=amounts.fee_waived,
         )
 
+    # Saved before the gateway is called: from here the record settles from
+    # HPG's webhook or a status check, whatever happens to this request.
     await db.commit()
+
+    try:
+        confirmed = await send_payout(db, new_payout, hexai_service, recipient_name=payout_name)
+    except HexAIGatewayError as e:
+        raise _gateway_refusal(e)
+
     logger.info(
         "Withdrawal initiated",
         extra={
@@ -676,48 +735,36 @@ async def execute_withdrawal(
             "user_id": requested_by.id,
             "email": requested_by.email,
             "campaign_id": campaign.id,
-            "gross_amount": gross_amount,
-            "net_amount": net_amount,
+            "gross_amount": amounts.gross,
+            "net_amount": amounts.net,
             "payout_id": new_payout.id,
             "client_reference": client_reference,
-            "promo_fee_waived": fee_waived_amount,
+            "promo_fee_waived": amounts.fee_waived,
+            "gateway_confirmed": confirmed,
         },
     )
 
-    # 9. Send initiation email (fire-and-forget)
-    try:
-        dashboard_link = f"{settings.FRONTEND_URL.rstrip('/')}/dashboard/my-campaigns/{campaign.id}/withdrawals"
-        send_email(
-            requested_by.email,
-            f"Withdrawal of {gross_amount:,.0f} GMD initiated — {campaign.title}",
-            render_withdrawal_initiated_email(
-                full_name=requested_by.full_name or requested_by.email,
-                campaign_title=campaign.title,
-                gross_amount=gross_amount,
-                hexai_fee=hexai_fee,
-                platform_fee=platform_commission,
-                net_amount=net_amount,
-                wave_number=formatted_mobile,
-                reference=client_reference,
-            ),
-        )
-    except Exception:
-        pass
+    # Send initiation email (fire-and-forget)
+    if confirmed:
+        try:
+            send_email(
+                requested_by.email,
+                f"Withdrawal of {amounts.gross:,.0f} GMD initiated — {campaign.title}",
+                render_withdrawal_initiated_email(
+                    full_name=requested_by.full_name or requested_by.email,
+                    campaign_title=campaign.title,
+                    gross_amount=amounts.gross,
+                    hexai_fee=amounts.hexai_fee,
+                    platform_fee=amounts.platform_commission,
+                    net_amount=amounts.net,
+                    wave_number=formatted_mobile,
+                    reference=client_reference,
+                ),
+            )
+        except Exception:
+            pass
 
-    return {
-        "message": "Withdrawal initiated. Funds are on their way to your Wave account.",
-        "client_reference": client_reference,
-        "amount_requested": amount_requested,
-        "gross_amount": gross_amount,
-        "hexai_fee": hexai_fee,
-        "platform_commission": platform_commission,
-        "promo_fee_waived": fee_waived_amount,
-        # Kept in the campaign balance because payouts must be whole dalasi.
-        "sub_dalasi_carried_forward": sub_dalasi_remainder,
-        "net_received": net_amount,
-        "wave_number": formatted_mobile,
-        "status": "PENDING",
-    }
+    return _withdrawal_response(new_payout, amount, confirmed=confirmed, fee_waived=amounts.fee_waived)
 
 
 async def notify_approvers(
@@ -1013,26 +1060,17 @@ async def get_payout_status(
     else:
         campaign = None
 
-    if payout.status == "PENDING" and payout.gateway_transaction_id:
+    if payout.status == "PENDING":
         try:
-            hexai_data = await hexai_service.get_payout_status(payout.gateway_transaction_id)
-            hexai_status = (
-                (hexai_data or {}).get("data", {}).get("status")
-                or (hexai_data or {}).get("status")
-                or ""
-            )
-
-            # Shared transition: updates payout + ledger, notifies the owner
-            new_status = normalize_gateway_status(hexai_status)
-            if new_status:
-                await apply_payout_status(db, payout, new_status, source="POLL")
+            record, applied = await settle_payout(db, payout, hexai_service, source="POLL")
+            if applied:
                 logger.info(
                     "Payout poll reconciled",
                     extra={
                         "action": "payout_poll",
                         "client_reference": client_reference,
-                        "hexai_status": hexai_status,
-                        "new_status": new_status,
+                        "hexai_status": (record or {}).get("status"),
+                        "new_status": payout.status,
                     },
                 )
         except Exception as exc:

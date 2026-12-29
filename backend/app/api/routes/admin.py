@@ -27,7 +27,7 @@ from app.services.email_service import render_kyc_approved_email, render_kyc_rej
 from app.services.hexai_service import HexAIGatewayError, HexAIPaymentService
 from app.services.fees import withdrawal_fee
 from app.services.money import floor_dalasi, split_whole_dalasi
-from app.services.payout_service import apply_payout_status, normalize_gateway_status
+from app.services.payout_service import apply_payout_status, lookup_payout, normalize_gateway_status, settle_payout
 from app.services.admin_overview import campaign_overview, user_overview
 from app.services import email_verification
 from app.services.campaign_audit import (
@@ -935,58 +935,21 @@ async def verify_payout_with_gateway(
     admin_user: User = Depends(get_admin_user),
 ):
     """Guard rail: ask HPG for the payout's real status and reconcile ours.
-    Applies the transition only when the gateway reports a terminal state."""
+    Applies the transition only when the gateway reports a terminal state, or
+    has no record of a payout it never answered us about."""
     result = await db.execute(select(Payout).where(Payout.id == payout_id))
     payout = result.scalars().first()
     if not payout:
         raise HTTPException(status_code=404, detail="Payout not found")
 
-    if not payout.gateway_transaction_id:
-        # Predates gateway_transaction_id being captured — there is no
-        # working client_reference-based lookup on the current gateway.
-        return {
-            "payout_id": payout.id,
-            "client_reference": payout.client_reference,
-            "gateway_status": "NOT_FOUND",
-            "previous_status": payout.status,
-            "status": payout.status,
-            "applied": False,
-        }
-
+    previous_status = payout.status
     try:
-        gateway_response = await hexai_service.get_payout_status(payout.gateway_transaction_id)
+        record, applied = await settle_payout(db, payout, hexai_service, source="VERIFY")
     except HexAIGatewayError as exc:
-        if exc.status_code == 404:
-            return {
-                "payout_id": payout.id,
-                "client_reference": payout.client_reference,
-                "gateway_status": "NOT_FOUND",
-                "previous_status": payout.status,
-                "status": payout.status,
-                "applied": False,
-            }
         raise HTTPException(status_code=502, detail=f"Payout Gateway Error: {exc.message}")
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Payout Gateway Error: {exc}")
-
-    if not gateway_response:
-        return {
-            "payout_id": payout.id,
-            "client_reference": payout.client_reference,
-            "gateway_status": "NOT_FOUND",
-            "previous_status": payout.status,
-            "status": payout.status,
-            "applied": False,
-        }
-
-    gateway_data = gateway_response.get("data") or gateway_response
-    raw_status = gateway_data.get("status")
-    normalized = normalize_gateway_status(raw_status)
-
-    previous_status = payout.status
-    applied = False
-    if normalized:
-        applied = await apply_payout_status(db, payout, normalized, source="VERIFY")
+    raw_status = record.get("status") if record else "NOT_FOUND"
 
     logger.info(
         "Payout verified against gateway",
@@ -1033,20 +996,18 @@ async def mark_payout_succeeded(
         raise HTTPException(status_code=409, detail=f"Payout is {payout.status}; only PENDING payouts can be manually marked succeeded")
 
     # Never override the gateway: if HPG has the payout, its status decides.
-    if payout.gateway_transaction_id:
-        try:
-            gateway_response = await hexai_service.get_payout_status(payout.gateway_transaction_id)
-        except HexAIGatewayError as exc:
-            if exc.status_code != 404:
-                raise HTTPException(status_code=502, detail=f"Couldn't confirm with the gateway ({exc.message}); try Verify again later")
-            gateway_response = None
-        except Exception:
-            raise HTTPException(status_code=502, detail="Couldn't confirm with the gateway; try Verify again later")
-        gateway_status = normalize_gateway_status(((gateway_response or {}).get("data") or gateway_response or {}).get("status"))
+    try:
+        record = await lookup_payout(payout, hexai_service)
+    except HexAIGatewayError as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't confirm with the gateway ({exc.message}); try Verify again later")
+    except Exception:
+        raise HTTPException(status_code=502, detail="Couldn't confirm with the gateway; try Verify again later")
+    if record is not None:
+        gateway_status = normalize_gateway_status(record.get("status"))
         if gateway_status == "FAILED":
             await apply_payout_status(db, payout, "FAILED", source="VERIFY")
             raise HTTPException(status_code=409, detail="The gateway reports this payout FAILED; it has been marked failed and the balance released")
-        if gateway_status != "SUCCEEDED" and gateway_response is not None:
+        if gateway_status != "SUCCEEDED":
             raise HTTPException(status_code=409, detail="The gateway still shows this payout as pending; wait for it to settle")
 
     await apply_payout_status(db, payout, "SUCCEEDED", source="MANUAL")

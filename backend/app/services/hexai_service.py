@@ -145,6 +145,19 @@ class HexAIPaymentService:
         response_body = await self._request("GET", f"/client/transactions/{transaction_id}")
         return response_body
 
+    async def find_payout(self, client_reference: str) -> dict | None:
+        """HPG's record of a payout, looked up by our own reference — for when
+        we never received its transaction id. None means HPG has no such payout."""
+        body = await self._request(
+            "GET", "/client/transactions", params={"type": "PAYOUT", "search": client_reference},
+        )
+        records = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(records, list):
+            # Not an answer: reading it as "no such payout" could release money already sent.
+            raise HexAIGatewayError(status_code=502, code="unexpected_response", message="Unexpected transaction list from HexAI")
+        # `search` matches part of a reference.
+        return next((record for record in records if record.get("clientReference") == client_reference), None)
+
     async def initiate_payout(
         self,
         requested_amount: float,
@@ -186,7 +199,7 @@ class HexAIPaymentService:
             response = await client.post(
                 f"{self.base_url}/payouts/send",
                 json=payload,
-                headers=self.headers
+                headers={**self.headers, "idempotency-key": payout_reference},
             )
 
             # Raise HPG's structured error (e.g. amount_not_whole) rather than a

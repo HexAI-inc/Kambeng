@@ -10,6 +10,7 @@ class Payout(Base):
     campaign_id = Column(Integer, ForeignKey("campaigns.id"))
     
     # HexAI details
+    # Also sent as the idempotency-key, so every attempt at this payout must reuse it.
     client_reference = Column(String, unique=True, index=True) # e.g., OUT-12345
     
     # Fee Breakdown fields (NEW)
@@ -26,6 +27,10 @@ class Payout(Base):
     # takes HPG's id, not our client_reference.
     gateway_transaction_id = Column(String, nullable=True)
     reversed_at = Column(DateTime(timezone=True), nullable=True)
+    # When we last asked HPG to send this payout, set before the call. With no
+    # gateway_transaction_id it means HPG's answer never arrived. Null on
+    # payouts older than this column.
+    gateway_requested_at = Column(DateTime(timezone=True), nullable=True)
 
     # Promotions engine — set if a campaign/withdrawal-level fee waiver
     # (Founding Campaigns, referral reward, NGO onboarding, rebate) applied.

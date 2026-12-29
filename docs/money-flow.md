@@ -153,20 +153,34 @@ Recurring donations are **donor-initiated, not auto-charged** — Wave has no ca
 
 ### Execution order (deliberate)
 
-HPG's `payouts/send` is called **before** anything is written to the DB — if the gateway rejects, no orphan rows. On acceptance:
+1. The `campaigns` row is locked and the balance checked against it.
+2. The payout is written and committed: a `Payout` row (`PAYOUT-<ms-timestamp>-<random>`, full fee breakdown, `status=PENDING`) and a `TransactionLedger` row (`WITHDRAWAL`, `PENDING`, same breakdown).
+3. HPG's `payouts/send` is called, with the payout's `client_reference` as the `idempotency-key`.
 
-- `Payout` row: `PAYOUT-<ms-timestamp>`, full fee breakdown, `status=PENDING`
-- `TransactionLedger` row: `WITHDRAWAL`, `PENDING`, same breakdown
-- "Withdrawal initiated" email to the organizer
+What happens next depends on HPG's answer:
 
-### Resolution — four paths, one function
+| HPG's answer | Payout |
+|---|---|
+| Accepted | stays `PENDING`, HPG's transaction id is stored, "Withdrawal initiated" email goes out |
+| Refused (4xx) | `FAILED`, the hold on the balance and any fee waiver are released |
+| None, or one that doesn't settle it (timeout, 5xx, 408, 409) | stays `PENDING` and keeps its hold |
+
+A payout HPG never answered has `gateway_requested_at` but no `gateway_transaction_id`. It is looked up at HPG by our reference (`GET /client/transactions?type=PAYOUT&search=…`): when the same withdrawal is requested again, on every status check below, and every 10 minutes by the `settle_unanswered_payouts` job. If HPG has it, its id and status are recorded. If HPG has no record of it 10 minutes after we last asked:
+
+- requesting the same withdrawal again sends the same payout again, with the same reference and key;
+- a status check marks it `FAILED` (the scheduled job waits an hour).
+
+HPG being unreachable is never read as "no record".
+
+### Resolution — five paths, one function
 
 All payout state changes go through `payout_service.apply_payout_status` (idempotent; updates the matching `WITHDRAWAL` ledger row in the same commit; sends the confirmed/failed email to the organizer; logs every transition with its source):
 
 | Path | Trigger | Source tag |
 |---|---|---|
 | **Webhook** | HPG notifies. Matched by `PAYOUT-`/`OUT-`/`ADMIN-COMM-` prefix on **any** event name; body parsed leniently (transaction under `transaction`/`payout`/`data` or top-level); status wording normalized (`SUCCESS`, `COMPLETED`, `PAID`, `DELIVERED` → SUCCEEDED; `CANCELLED`, `REJECTED`, `EXPIRED`, … → FAILED) | `WEBHOOK` |
-| **Owner poll** | `GET /payments/withdraw/status/{ref}` — the dashboard polls; if PENDING, asks HPG `payouts/status/{ref}` directly and reconciles | `POLL` |
+| **Owner poll** | `GET /payments/withdraw/status/{ref}` — if PENDING, asks HPG directly and reconciles | `POLL` |
+| **Scheduled check** | `settle_unanswered_payouts` in the worker, every 10 minutes, for payouts HPG never answered | `WORKER` |
 | **Admin verify** (guard rail 1) | `POST /admin/payouts/{id}/verify` — "Verify with HPG" button on `/admin/payouts`; fetches the gateway's real status and applies it if terminal | `VERIFY` |
 | **Manual override** (guard rail 2) | `POST /admin/payouts/{id}/mark-succeeded` — "Mark paid" button; **only** PENDING→SUCCEEDED (409 otherwise), written to the admin audit log as `PAYOUT_MANUAL_OVERRIDE` | `MANUAL` |
 
@@ -185,7 +199,7 @@ pending    = Σ platform_commission over PENDING  admin payouts    (campaign_id 
 available  = earned − withdrawn − pending
 ```
 
-**Withdrawal** (`POST /admin/commissions/withdraw`): validates against `available`, sends via HPG (minus the 2% payout fee, floored to a whole dalasi like every payout — the remainder stays in `available_commissions`) to `ADMIN_COMMISSION_WAVE_NUMBER`, records a `Payout` with `campaign_id=NULL` and reference `ADMIN-COMM-…`, audit-logs `COMMISSION_WITHDRAWAL_INITIATED`, and resolves through the exact same four payout paths as Flow 4 (the `ADMIN-COMM-` prefix is in the webhook's payout matcher).
+**Withdrawal** (`POST /admin/commissions/withdraw`): validates against `available`, sends via HPG (minus the 2% payout fee, floored to a whole dalasi like every payout — the remainder stays in `available_commissions`) to `ADMIN_COMMISSION_WAVE_NUMBER`, records a `Payout` with `campaign_id=NULL` and reference `ADMIN-COMM-…`, audit-logs `COMMISSION_WITHDRAWAL_INITIATED`, and resolves through the same payout paths as Flow 4 (the `ADMIN-COMM-` prefix is in the webhook's payout matcher).
 
 ## 9. The three books
 

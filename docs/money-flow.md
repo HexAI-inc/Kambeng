@@ -24,14 +24,14 @@ All fees are configured in [backend/app/core/config.py](../backend/app/core/conf
 | Setting | Default | Applied |
 |---|---|---|
 | `HEXAI_COLLECTION_FEE_PERCENT` | 2% | Deducted by HPG from every successful **mobile-money donation** (Wave, APS) before it lands in the platform wallet |
-| `HEXAI_CARD_COLLECTION_FEE_PERCENT` | 7% | The same, for **card donations** — 5% for the card rail (Waychit) plus Kambeng's 2% rate |
+| `HEXAI_CARD_COLLECTION_FEE_PERCENT` | 6% | The same, for **card donations**, which run over Waychit |
 | `HEXAI_WITHDRAWAL_FEE_PERCENT` | 0 | The gateway does not charge payouts, so no gateway fee comes off a **withdrawal** (organizer or admin-commission) |
 | `HEXAI_MINIMUM_WITHDRAWAL_FEE_GMD` | 0 | Smallest gateway fee on a withdrawal. It applies even when the percentage is 0, so both must be 0 for "no fee" |
 | `PLATFORM_FIXED_COMMISSION_GMD` | D10 | Kambeng's flat commission per organizer withdrawal, per the TOR — this is the platform's revenue |
 | `MINIMUM_DONATION_GMD` | D10 | Smallest donation the API accepts (one-off and recurring) |
 | `ADMIN_COMMISSION_WAVE_NUMBER` | — | Destination Wave account for platform commission withdrawals (falls back to the requesting admin's number) |
 
-The rate is the **rail's**, not a flat platform number: [fees.py](../backend/app/services/fees.py) picks it from `Donation.provider`, so a D1,000 card gift credits D930 where the same gift over Wave credits D980.
+The rate is the **rail's**, not a flat platform number: [fees.py](../backend/app/services/fees.py) picks it from `Donation.provider`, so a D1,000 card gift credits D940 where the same gift over Wave credits D980.
 
 **A donation keeps the fee it was charged.** The fee is stored on the donation (`Donation.collection_fee`) when it is credited, and the campaign audit, the admin pages and the scripts read it from there. Donations credited before the fee was stored have none; they were charged 2% on mobile money and 6% on cards, and `recorded_collection_fee` in fees.py keeps those two rates for them. Changing a rate setting therefore never changes a past figure. Withdrawals store their own fees on the `payouts` row, so past ones keep the 2% they paid.
 
@@ -62,10 +62,10 @@ Because gross amounts arrive whole and every fee is whole, `gross == net + fees`
 | | Card | Wave |
 |---|---|---|
 | Donor pays | D2,000 | D2,000 |
-| Gateway fee at collection (7% / 2%) | −D140 | −D40 |
-| Credited to campaign (`amount_raised`) | D1,860 | D1,960 |
+| Gateway fee at collection (6% / 2%) | −D120 | −D40 |
+| Credited to campaign (`amount_raised`) | D1,880 | D1,960 |
 | Kambeng commission at withdrawal (flat) | −D10 | −D10 |
-| Organizer receives on Wave | **D1,850** | **D1,950** |
+| Organizer receives on Wave | **D1,870** | **D1,950** |
 
 ## 3. Reference prefixes — how transactions are routed
 
@@ -112,7 +112,7 @@ Step by step:
 
 - **Idempotent**: re-delivering the same terminal status is a no-op.
 - **Conflict-safe**: a donation already finalized as `SUCCEEDED` cannot flip to `FAILED` (raises `DonationTransitionConflictError`) — no source can overwrite another.
-- On success it computes the HPG collection fee **at the rate for that donation's rail** (2% mobile money, 7% card), stores it on the donation (`collection_fee`) and `hexai_fee`/`net_amount` on the ledger row, and **credits `campaign.amount_raised` with the NET amount** — D980 of a D1,000 Wave gift, D930 of the same gift by card, both whole dalasi. Goal progress (`goal.amount_raised`) gets the same net credit, and a `TARGET`-mode campaign auto-`CLOSED`s when it reaches its target.
+- On success it computes the HPG collection fee **at the rate for that donation's rail** (2% mobile money, 6% card), stores it on the donation (`collection_fee`) and `hexai_fee`/`net_amount` on the ledger row, and **credits `campaign.amount_raised` with the NET amount** — D980 of a D1,000 Wave gift, D940 of the same gift by card, both whole dalasi. Goal progress (`goal.amount_raised`) gets the same net credit, and a `TARGET`-mode campaign auto-`CLOSED`s when it reaches its target.
 - Ledger row is flipped to `SUCCEEDED`/`FAILED` with reconciliation metadata (source, reason, admin, timestamp).
 
 > **Key invariant:** `campaign.amount_raised` is always **net of collection fees** — it represents money that actually exists in the platform's HPG wallet, which is what makes the withdrawal balance math in §6 sound.
@@ -205,7 +205,7 @@ Ordered by risk:
 
 1. **Commission double-spend window.** `available_commissions` subtracts pending admin withdrawals, but two concurrent requests can both pass validation before either row commits (no lock around read-then-write).
 2. **Unpaid recurring links accumulate as PENDING donations** with PENDING ledger rows, indistinguishable at a glance from payment failures. Consider expiring them after N days.
-3. **Fee assumptions are config, not contract.** The 2% and 7% figures mirror what HPG currently charges. If HPG changes a rate and the env vars don't move in lockstep, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
+3. **Fee assumptions are config, not contract.** The 2% and 6% figures mirror what HPG currently charges. If HPG changes a rate and the env vars don't move in lockstep, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
 
 **Fixed 2026-07-12** (kept here for history):
 

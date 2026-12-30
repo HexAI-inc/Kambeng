@@ -94,7 +94,7 @@ async def reconcile_donation_status(
             # available_balance = amount_raised - net_payouts is accurate.
             #
             # The rate is the rail's, not a flat platform number: card
-            # donations run over Waychit at 7%, mobile money at 2%. Both land
+            # donations run over Waychit at 6%, mobile money at 2%. Both land
             # on a whole dalasi — everything rounds down, so nobody is charged
             # for bututs they can't see. The fee is stored on the donation, so
             # a later rate change never alters what this one was charged.

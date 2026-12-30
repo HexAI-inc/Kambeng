@@ -1,6 +1,6 @@
-"""Card donations settle at 7%, and money enters the system in whole dalasi.
+"""Card donations settle at 6%, and money enters the system in whole dalasi.
 
-All gateway fees come off when a donation is collected: 7% by card, 2% by
+All gateway fees come off when a donation is collected: 6% by card, 2% by
 Wave. A withdrawal only pays Kambeng's flat D10.
 """
 
@@ -66,7 +66,7 @@ async def _seed(db_session, *, provider: str, amount: float, reference: str):
 
 
 @pytest.mark.asyncio
-async def test_card_donation_records_seven_percent(db_session):
+async def test_card_donation_records_six_percent(db_session):
     campaign = await _seed(db_session, provider="waychit_card", amount=1000.0, reference="DON-CARD-1")
 
     await reconcile_donation_status(
@@ -78,16 +78,16 @@ async def test_card_donation_records_seven_percent(db_session):
             select(TransactionLedger).where(TransactionLedger.external_reference == "DON-CARD-1")
         )
     ).scalars().first()
-    assert ledger.hexai_fee == 70.0
-    assert ledger.net_amount == 930.0
+    assert ledger.hexai_fee == 60.0
+    assert ledger.net_amount == 940.0
 
     donation = (
         await db_session.execute(select(Donation).where(Donation.client_reference == "DON-CARD-1"))
     ).scalars().first()
-    assert donation.collection_fee == 70.0
+    assert donation.collection_fee == 60.0
 
     await db_session.refresh(campaign)
-    assert campaign.amount_raised == 930.0
+    assert campaign.amount_raised == 940.0
 
 
 def _fake_gateway(monkeypatch) -> dict:
@@ -121,7 +121,7 @@ async def _withdraw(async_client, db_session, campaign, amount):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider, credited, received", [("waychit_card", 1860.0, 1850.0), ("wave", 1960.0, 1950.0)])
+@pytest.mark.parametrize("provider, credited, received", [("waychit_card", 1880.0, 1870.0), ("wave", 1960.0, 1950.0)])
 async def test_a_d2000_donation_from_payment_to_withdrawal(async_client, db_session, monkeypatch, provider, credited, received):
     campaign = await _seed(db_session, provider=provider, amount=2000.0, reference="DON-WHOLE-1")
     await reconcile_donation_status(
@@ -145,8 +145,9 @@ async def test_a_d2000_donation_from_payment_to_withdrawal(async_client, db_sess
 
 @pytest.mark.asyncio
 async def test_a_past_card_donation_keeps_its_fee(async_client, db_session, monkeypatch):
-    """A D2,000 card donation credited at the old 6% stays at D1,880: the audit
-    finds nothing wrong with it and the whole balance can be withdrawn."""
+    """A D2,000 card donation credited at 6% stays at D1,880 when the rate goes
+    up: the audit finds nothing wrong with it and the whole balance can be withdrawn."""
+    monkeypatch.setattr(settings, "HEXAI_CARD_COLLECTION_FEE_PERCENT", 0.07)
     campaign = await _seed(db_session, provider="waychit_card", amount=2000.0, reference="DON-PAST-1")
     donation = (
         await db_session.execute(select(Donation).where(Donation.client_reference == "DON-PAST-1"))
@@ -175,7 +176,7 @@ async def test_a_later_rate_change_leaves_credited_donations_alone(db_session, m
 
     report = await build_campaign_audit(db_session, include_matched=True)
     assert report["campaigns"][0]["campaign_id"] == campaign.id
-    assert report["campaigns"][0]["expected"] == 1860.0
+    assert report["campaigns"][0]["expected"] == 1880.0
     assert report["campaigns"][0]["issues"] == []
 
 
@@ -201,8 +202,8 @@ async def test_wave_donation_still_records_two_percent(db_session):
 
 @pytest.mark.asyncio
 async def test_fee_and_credit_stay_whole_dalasi(db_session):
-    """7% of 25 is 1.75: the fee rounds down to 1, so the campaign keeps 24 and
-    the platform absorbs the 75 bututs Waychit really took."""
+    """6% of 25 is 1.50: the fee rounds down to 1, so the campaign keeps 24 and
+    the platform absorbs the 50 bututs Waychit really took."""
     campaign = await _seed(db_session, provider="waychit_card", amount=25.0, reference="DON-CARD-2")
 
     await reconcile_donation_status(

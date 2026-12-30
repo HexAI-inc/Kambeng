@@ -58,10 +58,9 @@ class Settings(BaseSettings):
     
     # Fees & Commission
     # The gateway charges once, when the donation is collected: 2% on mobile
-    # money (Wave, APS) and 7% on cards (5% for the card rail plus Kambeng's 2%
-    # rate). The rail decides the rate (see app/services/fees.py).
+    # money (Wave, APS) and 6% on cards. The rail decides the rate (see app/services/fees.py).
     HEXAI_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_COLLECTION_FEE_PERCENT", "0.02"))
-    HEXAI_CARD_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_CARD_COLLECTION_FEE_PERCENT", "0.07"))
+    HEXAI_CARD_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_CARD_COLLECTION_FEE_PERCENT", "0.06"))
     # The gateway does not bill payouts, so both are 0: no gateway fee is taken
     # from a withdrawal. The minimum applies even when the percentage is 0.
     HEXAI_WITHDRAWAL_FEE_PERCENT: float = float(os.getenv("HEXAI_WITHDRAWAL_FEE_PERCENT", "0"))

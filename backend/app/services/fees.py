@@ -2,7 +2,7 @@
 
 **Collections (money in).** The gateway takes all of its fees here, once. The
 rate depends on the rail: mobile money (Wave, APS) costs 2%, and card payments
-run over Waychit and cost 7% (5% for the card rail plus Kambeng's 2% rate).
+run over Waychit and cost 6%.
 These are floored, so the sub-dalasi difference comes out of the platform's
 margin.
 

@@ -97,9 +97,9 @@ async def reconcile_donation_status(
             # The rate is the rail's, not a flat platform number, and it is the
             # one in force when the donor started the payment: a donation
             # started before a fee change keeps the old rate even when it is
-            # paid after it. The fee lands on a whole dalasi — everything rounds down, so nobody is charged
-            # for bututs they can't see. The fee is stored on the donation, so
-            # a later rate change never alters what this one was charged.
+            # paid after it. The fee is a whole dalasi, rounded as that rule
+            # says. It is stored on the donation, so a later rate change never
+            # alters what this one was charged.
             rule = await collection_rule(db, rail_of(donation.provider), at=donation.created_at)
             collection_fee = rule.fee(donation.amount)
             net_received = floor_dalasi(donation.amount - collection_fee)

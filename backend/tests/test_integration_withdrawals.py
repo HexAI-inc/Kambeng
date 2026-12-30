@@ -180,22 +180,22 @@ async def test_payout_amount_is_floored_to_whole_dalasi(async_client, db_session
     monkeypatch.setattr(payments_router.hexai_service, "verify_payout_recipient", fake_verify_recipient)
 
     try:
-        # 53 gross → HPG's 2% is 1.06, but its D2 floor applies → 53 - 2 - 10.
+        # The gateway does not charge payouts, so 53 gross → 53 - 10.
         resp = await async_client.post("/api/payments/withdraw", json={"campaign_id": campaign.id, "amount": 53.0})
         assert resp.status_code == 200, resp.text
         payload = resp.json()
 
-        assert sent["amount"] == 41.0, "a fractional amount must never reach the gateway"
-        assert verified["amount"] == 41.0, "recipient verification must check the amount we actually send"
-        assert payload["hexai_fee"] == 2.0
+        assert sent["amount"] == 43.0, "a fractional amount must never reach the gateway"
+        assert verified["amount"] == 43.0, "recipient verification must check the amount we actually send"
+        assert payload["hexai_fee"] == 0.0
         assert payload["platform_commission"] == 10.0, "Kambeng's flat commission, per the TOR"
-        assert payload["net_received"] == 41.0
+        assert payload["net_received"] == 43.0
         assert payload["gross_amount"] == 53.0
         # Whole fees on a whole gross leave nothing to carry.
         assert payload["sub_dalasi_carried_forward"] == 0.0
-        assert payload["gross_amount"] - payload["hexai_fee"] - payload["platform_commission"] == 41.0
+        assert payload["gross_amount"] - payload["hexai_fee"] - payload["platform_commission"] == 43.0
 
-        # The fees are spent too: the balance drops by the full 53, not the 41 sent.
+        # The fees are spent too: the balance drops by the full 53, not the 43 sent.
         summary = await async_client.get(f"/api/payments/withdraw/summary/{campaign.id}")
         assert summary.json()["available_balance"] == pytest.approx(147.0)
     finally:

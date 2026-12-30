@@ -57,19 +57,15 @@ class Settings(BaseSettings):
     STORAGE_STRATEGY: str = os.getenv("STORAGE_STRATEGY", "do_spaces")
     
     # Fees & Commission
-    # HexAI charges 2% on mobile-money transactions (Wave collections, APS
-    # collections, and all payouts).
+    # The gateway charges once, when the donation is collected: 2% on mobile
+    # money (Wave, APS) and 7% on cards (5% for the card rail plus Kambeng's 2%
+    # rate). The rail decides the rate (see app/services/fees.py).
     HEXAI_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_COLLECTION_FEE_PERCENT", "0.02"))
-    HEXAI_WITHDRAWAL_FEE_PERCENT: float = float(os.getenv("HEXAI_WITHDRAWAL_FEE_PERCENT", "0.02"))
-    # HPG's payout fee has a floor: 2% works out at D2 per D100, and anything
-    # under D100 is still charged D2. The percentage is rounded up to the
-    # dalasi — this is what HPG actually bills us, so it is what we record.
-    HEXAI_MINIMUM_WITHDRAWAL_FEE_GMD: float = float(os.getenv("HEXAI_MINIMUM_WITHDRAWAL_FEE_GMD", "2.0"))
-    # Card payments run over Waychit, which carries a 6% charge rather than 2%
-    # — the card schemes' own cut. Recording these at 2% over-credits the
-    # campaign by 4% of every card donation, so the rail decides the rate
-    # (see app/services/fees.py).
-    HEXAI_CARD_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_CARD_COLLECTION_FEE_PERCENT", "0.06"))
+    HEXAI_CARD_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_CARD_COLLECTION_FEE_PERCENT", "0.07"))
+    # The gateway does not bill payouts, so both are 0: no gateway fee is taken
+    # from a withdrawal. The minimum applies even when the percentage is 0.
+    HEXAI_WITHDRAWAL_FEE_PERCENT: float = float(os.getenv("HEXAI_WITHDRAWAL_FEE_PERCENT", "0"))
+    HEXAI_MINIMUM_WITHDRAWAL_FEE_GMD: float = float(os.getenv("HEXAI_MINIMUM_WITHDRAWAL_FEE_GMD", "0"))
     # Kambeng fixed commission per withdrawal in GMD
     PLATFORM_FIXED_COMMISSION_GMD: float = float(os.getenv("PLATFORM_FIXED_COMMISSION_GMD", "10.0"))
     # Smallest donation Kambeng accepts, in whole dalasi. Below this the rail's

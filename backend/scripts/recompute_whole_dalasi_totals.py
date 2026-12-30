@@ -5,7 +5,7 @@ in whole dalasi.
 
 Two things were wrong in the historical data:
 
-  1. **Card donations were charged at 2%.** Waychit takes 6% on card payments.
+  1. **Card donations were charged at 2%.** Waychit took 6% on card payments.
      Every card donation therefore credited its campaign ~4% more than actually
      settled in the HexAI wallet — money the campaign could try to withdraw and
      that isn't there.
@@ -14,7 +14,8 @@ Two things were wrong in the historical data:
 
 What this script does (all of it read-only until --apply):
   1. Recomputes campaign.amount_raised as the sum of the whole-dalasi net of
-     every SUCCEEDED donation, using each donation's own rail for the rate.
+     every SUCCEEDED donation, at the fee that donation was charged (its own
+     rail's rate at the time — a later rate change does not alter it).
   2. Applies the same recomputation to every CampaignGoal.
   3. Rewrites hexai_fee / net_amount on the matching DONATION ledger rows.
 
@@ -62,13 +63,13 @@ from app.models.campaign import Campaign
 from app.models.campaign_goal import CampaignGoal
 from app.models.donation import Donation
 from app.models.ledger import TransactionLedger, TransactionType
-from app.services.fees import collection_fee, collection_fee_percent, is_card_provider
-from app.services.money import floor_dalasi
-
-
-def net_of(donation: Donation) -> float:
-    fee = collection_fee(donation.amount, donation.provider)
-    return floor_dalasi(donation.amount - fee)
+from app.services.campaign_audit import donation_net
+from app.services.fees import (
+    PAST_CARD_COLLECTION_FEE_PERCENT,
+    PAST_COLLECTION_FEE_PERCENT,
+    is_card_provider,
+    recorded_collection_fee,
+)
 
 
 async def run(apply: bool) -> None:
@@ -82,8 +83,8 @@ async def run(apply: bool) -> None:
 
 
 async def migrate(db: AsyncSession, apply: bool) -> None:
-    print(f"Mobile money: {collection_fee_percent('wave') * 100:.0f}%   "
-          f"Card (Waychit): {collection_fee_percent('waychit_card') * 100:.0f}%")
+    print(f"Donations without a stored fee: mobile money {PAST_COLLECTION_FEE_PERCENT * 100:.0f}%, "
+          f"card {PAST_CARD_COLLECTION_FEE_PERCENT * 100:.0f}%")
     print(f"Mode: {'APPLY' if apply else 'DRY-RUN'}\n")
 
     donations_result = await db.execute(select(Donation).where(Donation.status == "SUCCEEDED"))
@@ -95,14 +96,15 @@ async def migrate(db: AsyncSession, apply: bool) -> None:
     card_overcredit = 0.0
 
     for d in succeeded:
-        net = net_of(d)
+        net = donation_net(d)
         campaign_net[d.campaign_id] = round(campaign_net.get(d.campaign_id, 0.0) + net, 2)
         if d.goal_id is not None:
             goal_net[d.goal_id] = round(goal_net.get(d.goal_id, 0.0) + net, 2)
         if is_card_provider(d.provider):
             card_count += 1
-            # What the old flat 2% would have credited, minus the truth.
-            card_overcredit += round(d.amount * 0.98, 2) - net
+            if d.collection_fee is None:
+                # What the old flat 2% would have credited, minus the truth.
+                card_overcredit += round(d.amount * 0.98, 2) - net
 
     print(f"Settled donations: {len(succeeded)}  (card: {card_count})")
     if card_count:
@@ -155,8 +157,8 @@ async def migrate(db: AsyncSession, apply: bool) -> None:
         donation = donation_by_reference.get(entry.external_reference)
         if donation is None:
             continue  # pending/failed donation — no fee was ever settled
-        correct_fee = collection_fee(donation.amount, donation.provider)
-        correct_net = floor_dalasi(donation.amount - correct_fee)
+        correct_fee = recorded_collection_fee(donation)
+        correct_net = donation_net(donation)
         if abs((entry.hexai_fee or 0.0) - correct_fee) < 0.005 and abs((entry.net_amount or 0.0) - correct_net) < 0.005:
             continue
         if apply:

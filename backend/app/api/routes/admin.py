@@ -1512,8 +1512,8 @@ async def withdraw_commissions(
     if not recipient_wave.startswith("+220"):
         recipient_wave = f"+220{recipient_wave.lstrip('0')}"
 
-    # HexAI charges 2% on payouts — deduct before sending. Whole dalasi, fee
-    # rounded down, like every other amount in the system.
+    # The gateway does not charge payouts, so this is 0 unless the withdrawal
+    # fee settings say otherwise.
     hexai_fee = withdrawal_fee(request.amount)
     net_amount = request.amount - hexai_fee
 

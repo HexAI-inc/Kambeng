@@ -546,7 +546,7 @@ async def execute_withdrawal(
     if net_amount < 1:
         raise HTTPException(
             status_code=400,
-            detail=f"Withdrawal amount too small. After fees ({hexai_fee:.0f} GMD HexAI + {platform_commission:.0f} GMD platform) you would receive less than 1 GMD. Minimum withdrawal: {hexai_fee + platform_commission + 1:.0f} GMD"
+            detail=f"Withdrawal amount too small. After {hexai_fee + platform_commission:.0f} GMD in fees you would receive less than 1 GMD. Minimum withdrawal: {hexai_fee + platform_commission + 1:.0f} GMD"
         )
 
     # 4.5 The payment rail refuses payouts carrying butut precision — a net of

@@ -14,9 +14,9 @@ hold: a balance is never larger than the money behind it, and a payout's
 sub-dalasi remainder is carried forward (`split_whole_dalasi`) rather than
 dropped, so the campaigner keeps it.
 
-`ceil_dalasi` exists for one case: HPG's payout fee, which it charges us as
-2% rounded up with a D2 floor (see app/services/fees.py). Recording less
-than we are billed would leave the wallet short, so that one rounds up.
+`ceil_dalasi` exists for one case: a percentage fee on payouts (see
+withdrawal_fee in app/services/fees.py). The gateway charges none today, but
+recording less than we are billed would leave the wallet short, so it rounds up.
 Collection fees stay floored — the sub-dalasi difference there comes out of
 the platform's margin rather than the campaign's credit.
 

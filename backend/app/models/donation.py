@@ -17,6 +17,9 @@ class Donation(Base):
     client_reference = Column(String, unique=True, index=True) # e.g., DON-12345
     amount = Column(Float)
     status = Column(String, default="PENDING") # PENDING, SUCCEEDED, FAILED
+    # The gateway fee charged when this donation was credited. NULL on rows
+    # credited before it was stored — read it with fees.recorded_collection_fee.
+    collection_fee = Column(Float, nullable=True)
     
     # Optional donor details
     donor_name = Column(String, nullable=True, default="Anonymous")

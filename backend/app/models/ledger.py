@@ -42,7 +42,7 @@ class TransactionLedger(Base):
     
     # Financial breakdown
     gross_amount = Column(Float, nullable=False)  # Total transaction amount
-    hexai_fee = Column(Float, default=0.0)        # HexAI 1% fee (if applicable)
+    hexai_fee = Column(Float, default=0.0)        # Gateway fee (if applicable)
     platform_commission = Column(Float, default=0.0)  # Kambeng fixed D10 commission (if applicable)
     net_amount = Column(Float, nullable=False)    # Actual amount received/sent after fees
     

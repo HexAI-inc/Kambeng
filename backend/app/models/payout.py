@@ -14,7 +14,7 @@ class Payout(Base):
     
     # Fee Breakdown fields (NEW)
     gross_amount = Column(Float)  # The total requested withdrawal before fees
-    hexai_fee = Column(Float, default=0.0)  # HexAI 1% fee
+    hexai_fee = Column(Float, default=0.0)  # Gateway fee on the payout (0 since all gateway fees are taken at collection)
     platform_commission = Column(Float, default=0.0)  # Platform fixed commission (D10)
     net_amount = Column(Float)  # The actual amount sent to user (gross - hexai_fee - platform_commission)
     

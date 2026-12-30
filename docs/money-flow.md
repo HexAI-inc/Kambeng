@@ -137,6 +137,18 @@ Step by step:
 - On success it computes the HPG collection fee **at the fee of that donation's rail on the day it was started** (2% mobile money and 6% card until an announced change), stores it on the donation (`collection_fee`) and `hexai_fee`/`net_amount` on the ledger row, and **credits `campaign.amount_raised` with the NET amount** — D980 of a D1,000 Wave gift, D940 of the same gift by card, both whole dalasi. Goal progress (`goal.amount_raised`) gets the same net credit, and a `TARGET`-mode campaign auto-`CLOSED`s when it reaches its target.
 - Ledger row is flipped to `SUCCEEDED`/`FAILED` with reconciliation metadata (source, reason, admin, timestamp).
 
+### Refunds
+
+When a payment goes back to the donor, HPG sends `payment.refunded` with the donation's reference. Only full refunds exist. [donation_refunds.py](../backend/app/services/donation_refunds.py) books it once, however often the event arrives:
+
+- The donation becomes `REFUNDED`, and `refunded_at` holds the day of the refund. A late payment event cannot credit it again.
+- The campaign and its goal lose what the donation gave them: the net amount at the fee it was charged, plus a fee Kambeng covered and any match. The match returns to its pool. A campaign or goal that was completed and is now below its target opens again.
+- **Reports:** the payment stays in the figures of its own day, marked as refunded. The refund comes off on the day it was made. In the ledger the payment becomes `REVERSED` and the refund is a `REFUND` row, also `REVERSED`, with negative amounts. Together they are zero, so totals over `SUCCEEDED` rows need neither.
+- **Already withdrawn:** the campaign's balance goes below zero and is shown that way to its organizer and in Reconciliations. Nothing can be withdrawn until new donations fill the gap, or an admin writes it off against commissions. Admins get an email at once, and the daily money audit repeats it until the balance is back at zero.
+- **A refund we can't book** (unknown reference, or not the whole amount) changes nothing, and admins get an email.
+
+`payment.refund_failed` changes nothing: the donor was not paid back and the donation stands.
+
 > **Key invariant:** `campaign.amount_raised` is always **net of collection fees** — it represents money that actually exists in the platform's HPG wallet, which is what makes the withdrawal balance math in §6 sound.
 
 ## 5. Flow 2 — Card donation (Stripe)
@@ -214,7 +226,7 @@ Money state lives in three places that must agree:
 | Book | Table | What it answers |
 |---|---|---|
 | **Operational** | `donations`, `payouts` | "What is the state of this specific transaction?" Drives UI, webhooks, reconciliation. |
-| **Aggregate** | `campaigns.amount_raised`, `campaign_goals.amount_raised` | "How much has this campaign raised (net)?" Drives progress bars and withdrawal balances. Only ever mutated by `reconcile_donation_status`. |
+| **Aggregate** | `campaigns.amount_raised`, `campaign_goals.amount_raised` | "How much has this campaign raised (net)?" Drives progress bars and withdrawal balances. Donations change it only through `reconcile_donation_status` and `refund_donation`. |
 | **Audit** | `transaction_ledgers` | "Every money movement with its fee breakdown." Drives admin reports and `total_platform_revenue` in `/admin/system/stats`. |
 
 Supporting records: `admin_audit_logs` (manual approvals/overrides/commission withdrawals) and structured logs (every transition carries `action`, `client_reference`, source).
@@ -241,6 +253,7 @@ Ordered by risk:
 |---|---|
 | Donation paid but campaign total didn't move | `GET /payments/donations/{ref}/status` (self-heals via HPG poll), then `/admin/donations/pending` → manual approve |
 | Payout stuck PENDING | `/admin/payouts` → **Verify with HPG**, then **Mark paid** if confirmed out-of-band |
+| Campaign balance is below zero | A donation was refunded after the money was withdrawn: `/admin/reconciliations` shows the gap and can write it off |
 | Campaign total looks wrong | `scripts/reconcile_campaign_totals.py` (dry-run by default), then `scripts/recompute_whole_dalasi_totals.py` to re-record at the right rail fee |
 | Revenue numbers disagree between admin screens | Ledger rows resolved before 2026-07-12 may still be PENDING (the sync fix isn't retroactive) — reconcile old `WITHDRAWAL` ledger rows against the payouts table |
 | Webhook signature failures in logs | `HEXAI_WEBHOOK_SECRET` mismatch; check `sig_preview` in the `hexai_webhook_invalid_signature` log entries |

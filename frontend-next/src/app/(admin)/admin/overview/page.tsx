@@ -109,7 +109,13 @@ export default function AdminOverviewPage() {
 
   // ── Donations over time (last 30 days, grouped by day) ───────────────────
   const donationTimeline = useMemo(() => {
-    const donations = txList.filter((t) => t.transaction_type === "DONATION" && t.status === "SUCCEEDED");
+    // A refunded donation (REVERSED) still counts on the day it was paid. Its
+    // refund is a row of its own, with a negative amount on the day it was made.
+    const donations = txList.filter((t) =>
+      t.status === "REVERSED"
+        ? t.transaction_type === "DONATION" || t.transaction_type === "REFUND"
+        : t.transaction_type === "DONATION" && t.status === "SUCCEEDED",
+    );
     const byDay: Record<string, number> = {};
     const now = MODULE_LOAD_TIME;
     // seed last 14 days with 0
@@ -216,7 +222,7 @@ export default function AdminOverviewPage() {
           {/* Area chart */}
           <div style={{ background: "#ffffff", border: "1px solid rgba(21,32,26,0.07)", borderRadius: 16, padding: "20px 20px 12px" }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: "#15201a", marginBottom: 4 }}>Donations (Last 14 Days)</div>
-            <div style={{ fontSize: 11, color: "#6e7872", marginBottom: 16 }}>Succeeded donation volume in GMD</div>
+            <div style={{ fontSize: 11, color: "#6e7872", marginBottom: 16 }}>Donations in GMD, refunds taken off on the day they were made</div>
             <ResponsiveContainer width="100%" height={200}>
               <AreaChart data={donationTimeline} margin={{ top: 0, right: 4, left: -20, bottom: 0 }}>
                 <defs>

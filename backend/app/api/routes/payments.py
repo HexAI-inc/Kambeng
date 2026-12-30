@@ -47,6 +47,7 @@ from app.services.payment_reconciliation import (
     reconcile_donation_status,
 )
 from app.services.campaign_audit import adjustments_by_campaign, payout_debit, stored_total_is_backed
+from app.services.donation_refunds import refund_donation
 from app.services.fees import withdrawal_fee
 from app.services.money import floor_dalasi, split_whole_dalasi
 from app.services.payout_service import apply_payout_status, normalize_gateway_status
@@ -954,6 +955,9 @@ async def get_donation_status(
                     source="WEBHOOK",
                     reason=f"hexai_poll_{hexai_status.lower()}",
                 )
+                await db.refresh(donation)
+            elif hexai_status == "REFUNDED":
+                await refund_donation(db, client_reference=client_reference)
                 await db.refresh(donation)
 
             logger.info(

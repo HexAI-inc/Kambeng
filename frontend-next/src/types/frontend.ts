@@ -446,6 +446,7 @@ export type GrowthMonth = {
   cumulative_users: number;
   kyc_approved: number;
   gmv: number;
+  refunded: number;
   donations: number;
   unique_donors: number;
   new_donors: number;
@@ -461,6 +462,7 @@ export type GrowthMetrics = {
   current_month: string;
   headline: {
     gmv_total: number;
+    refunded_total: number;
     revenue_total: number;
     take_rate_pct: number | null;
     paid_out_total: number;
@@ -538,6 +540,7 @@ export type OverviewDonation = {
   reconciliation_source: string | null;
   reconciliation_reason: string | null;
   reconciled_at: string | null;
+  refunded_at: string | null;
   created_at: string;
 };
 
@@ -610,7 +613,7 @@ export type CampaignOverview = {
     spending: SpendingSummary;
   };
   donation_stats: {
-    succeeded: number; pending: number; failed: number; unique_donors: number; anonymous_gifts: number;
+    succeeded: number; pending: number; failed: number; refunded: number; unique_donors: number; anonymous_gifts: number;
     gross: number; net: number; average: number | null; largest: number | null; first_at: string | null; last_at: string | null;
     by_provider: { provider: string; count: number; gross: number }[];
   };
@@ -726,6 +729,7 @@ export type AdminDonation = {
   reconciliation_reason: string | null;
   reconciled_by_admin_id: number | null;
   reconciled_at: string | null;
+  refunded_at?: string | null;
 };
 
 // Campaign money audit (GET /admin/reconciliation/campaigns)

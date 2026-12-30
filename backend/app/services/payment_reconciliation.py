@@ -63,7 +63,7 @@ async def reconcile_donation_status(
     campaign_just_completed: Campaign | None = None
     goal_just_completed: tuple[Campaign, str] | None = None
 
-    if previous_status in {"SUCCEEDED", "FAILED"} and previous_status != target_status:
+    if previous_status in {"SUCCEEDED", "FAILED", "REFUNDED"} and previous_status != target_status:
         raise DonationTransitionConflictError(
             f"Donation {client_reference!r} is already finalized as {previous_status}"
         )

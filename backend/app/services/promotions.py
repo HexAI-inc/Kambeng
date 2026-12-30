@@ -335,6 +335,16 @@ async def process_completion_rebate(db: AsyncSession, campaign: Campaign) -> Non
     if not promo or not promo.rebate_pct:
         return
 
+    # A refund can open a completed campaign again. It gets this rebate only once.
+    given = await db.execute(
+        select(PromoApplication.id)
+        .join(Promotion, PromoApplication.promotion_id == Promotion.id)
+        .where(PromoApplication.campaign_id == campaign.id, Promotion.promo_type == PromoType.MILESTONE_COMPLETION_REBATE.value)
+        .limit(1)
+    )
+    if given.first() is not None:
+        return
+
     result = await db.execute(
         select(func.sum(Payout.platform_commission)).where(Payout.campaign_id == campaign.id, Payout.status == "SUCCEEDED")
     )

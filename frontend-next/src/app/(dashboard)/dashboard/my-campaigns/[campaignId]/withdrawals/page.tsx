@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { motion } from "framer-motion";
 
-import { useAppFeedback } from "@/components/ui";
+import { AppAlert, useAppFeedback } from "@/components/ui";
 import { useCampaignWithdrawalSummary, useFees, useSessionProfile, useWithdrawCampaignFunds } from "@/hooks/use-frontend-data";
 import { FeeChangeNotice } from "@/components/fees/fee-change-notice";
 import { WithdrawalRequestsPanel } from "@/components/campaigns/withdrawal-requests";
@@ -73,7 +73,7 @@ export default function CampaignWithdrawalsPage() {
   const [grossAmount, setGrossAmount] = useState("");
 
   const kycApproved = me?.kyc_status === "APPROVED";
-  // Clamp: legacy over-withdrawn campaigns can report a negative balance
+  // Clamp: an over-withdrawn campaign reports a negative balance, shown below
   const availableBalance = Math.max(0, summary?.available_balance ?? 0);
   const withdrawalHistory = summary?.withdrawal_history ?? [];
   const orgBlocked = Boolean(summary?.withdrawal_blocked_reason);
@@ -217,6 +217,15 @@ export default function CampaignWithdrawalsPage() {
                 </div>
               </div>
             </motion.div>
+
+            {summary.available_balance < 0 && (
+              <AppAlert
+                type="warning"
+                showIcon
+                title={`${Math.abs(summary.available_balance).toLocaleString()} GMD more was withdrawn than this campaign now holds`}
+                description="This happens when a donation is refunded after the money was withdrawn. New donations fill the gap first. You can withdraw again after that."
+              />
+            )}
 
             <FeeChangeNotice />
 

@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+
+{% block preheader %}{{ problem }}{% endblock %}
+{% block eyebrow %}Refund{% endblock %}
+{% block heading %}A refund needs your attention{% endblock %}
+{% block intro %}{{ problem }}{% endblock %}
+
+{% block content %}
+  <div class="card">
+    {%- for label, value in facts %}
+    {%- if not loop.first %}
+    <div style="height:10px"></div>
+    {%- endif %}
+    <div class="detail">
+      <div class="detail-label">{{ label }}</div>
+      <div class="detail-value">{{ value }}</div>
+    </div>
+    {%- endfor %}
+  </div>
+  <p style="margin:18px 0 0">{{ next_step }}</p>
+  <div class="button-wrap">
+    <a class="button" href="{{ link }}">Open Reconciliations</a>
+  </div>
+{% endblock %}
+
+{% block footer %}You get this email because you are a Kambeng admin.{% endblock %}

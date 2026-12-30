@@ -7,6 +7,8 @@ production and SQLite in tests; at Kambeng's volume the rows involved are few.
 Definitions the report relies on (repeated in the UI footnote):
 
 - **Processed (GMV)**: gross amount donors paid on SUCCEEDED donations.
+- **Refunds**: a refunded donation stays in the month it was paid; the refund
+  comes off the month it was made. All-time figures leave it out.
 - **Revenue**: Kambeng's platform commission on SUCCEEDED organizer
   withdrawals. Gateway fees are HPG's, not ours, and are excluded.
 - **Take rate**: revenue / GMV.
@@ -80,7 +82,7 @@ def _pct(part: float, whole: float) -> Optional[float]:
 
 
 def _growth(current: float, previous: float) -> Optional[float]:
-    if not previous:
+    if previous <= 0:  # refunds can bring a month below zero
         return None
     return round((current - previous) / previous * 100, 1)
 
@@ -126,9 +128,10 @@ async def build_growth_metrics(db: AsyncSession, months: int = 12) -> dict:
 
     donations = await _rows(db, select(
         Donation.campaign_id, Donation.user_id, Donation.donor_email, Donation.amount,
-        Donation.status, Donation.provider, Donation.created_at,
+        Donation.status, Donation.provider, Donation.created_at, Donation.refunded_at,
     ))
     succeeded = [d for d in donations if _status(d.status) == "SUCCEEDED"]
+    refunded = [d for d in donations if _status(d.status) == "REFUNDED"]
     failed_count = sum(1 for d in donations if _status(d.status) == "FAILED")
 
     payouts = await _rows(db, select(
@@ -155,7 +158,7 @@ async def build_growth_metrics(db: AsyncSession, months: int = 12) -> dict:
     monthly = {
         m: {
             "month": m, "is_partial": m == current_month,
-            "new_users": 0, "kyc_approved": 0, "gmv": 0.0, "donations": 0,
+            "new_users": 0, "kyc_approved": 0, "gmv": 0.0, "refunded": 0.0, "donations": 0,
             "unique_donors": 0, "new_donors": 0, "revenue": 0.0, "paid_out": 0.0,
             "new_campaigns": 0, "new_organizations": 0,
         }
@@ -203,7 +206,7 @@ async def build_growth_metrics(db: AsyncSession, months: int = 12) -> dict:
     campaign_gifts: dict[int, int] = defaultdict(int)
     campaign_first_gift: dict[int, datetime] = {}
 
-    for d in succeeded:
+    for d in succeeded + refunded:
         created = _aware(d.created_at)
         amount = float(d.amount or 0)
         key = _month_key(created) if created else None
@@ -211,11 +214,17 @@ async def build_growth_metrics(db: AsyncSession, months: int = 12) -> dict:
             monthly[key]["gmv"] += amount
             monthly[key]["donations"] += 1
         dk = donor_key(d)
+        if dk and key:
+            donors_by_month[key].add(dk)
+            donor_months[dk].add(key)
+        if _status(d.status) == "REFUNDED":
+            refund_key = _month_key(_aware(d.refunded_at)) if d.refunded_at else key
+            if refund_key in window_set:
+                monthly[refund_key]["gmv"] -= amount
+                monthly[refund_key]["refunded"] += amount
+            continue
         if dk:
             donor_gift_count[dk] += 1
-            if key:
-                donors_by_month[key].add(dk)
-                donor_months[dk].add(key)
             if d.campaign_id:
                 campaign_donors[d.campaign_id].add(dk)
         if d.campaign_id:
@@ -287,11 +296,12 @@ async def build_growth_metrics(db: AsyncSession, months: int = 12) -> dict:
         "kyc_approved": kyc_approved,
         "kyc_rate_pct": _pct(kyc_approved, total_users),
         "donations_count": len(succeeded),
+        "refunded_total": round(sum(float(d.amount or 0) for d in refunded), 2),
         "unique_donors": identified_donors,
         "avg_donation": round(gmv_total / len(succeeded), 2) if succeeded else None,
         "median_donation": round(statistics.median(float(d.amount or 0) for d in succeeded), 2) if succeeded else None,
         "repeat_donor_rate_pct": _pct(repeat_donors, identified_donors),
-        "payment_success_rate_pct": _pct(len(succeeded), len(succeeded) + failed_count),
+        "payment_success_rate_pct": _pct(len(succeeded) + len(refunded), len(succeeded) + len(refunded) + failed_count),
         "recurring_active_plans": len(active_plans),
         "recurring_monthly_committed": round(recurring_monthly, 2),
         "campaigns_total": len(campaigns),

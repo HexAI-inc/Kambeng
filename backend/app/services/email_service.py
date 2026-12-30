@@ -399,5 +399,9 @@ def render_fee_change_notice_email(rail: str, start: str, old_fee: str, new_fee:
     )
 
 
+def render_refund_needs_admin_email(problem: str, facts: list[tuple[str, str]], next_step: str, link: str) -> str:
+    return render_template("refund_needs_admin.html", problem=problem, facts=facts, next_step=next_step, link=link)
+
+
 def render_fee_change_cancelled_email(rail: str, start: str, old_fee: str) -> str:
     return render_template("fee_change_cancelled.html", rail=rail, start=start, old_fee=old_fee)

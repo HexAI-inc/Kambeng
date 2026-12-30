@@ -1248,8 +1248,8 @@ async def list_successful_donations(
     db: AsyncSession = Depends(get_db),
     _admin_user: User = Depends(get_admin_user),
 ):
-    """Return successful donations for the admin donations overview."""
-    query = select(Donation).where(Donation.status == "SUCCEEDED")
+    """Paid donations for the admin donations overview, also those refunded since."""
+    query = select(Donation).where(Donation.status.in_(["SUCCEEDED", "REFUNDED"]))
     result = await db.execute(query.order_by(Donation.created_at.desc()).offset(skip).limit(limit))
     donations = result.scalars().all()
 
@@ -1275,6 +1275,7 @@ async def list_successful_donations(
             "reconciliation_reason": d.reconciliation_reason,
             "reconciled_by_admin_id": d.reconciled_by_admin_id,
             "reconciled_at": d.reconciled_at,
+            "refunded_at": d.refunded_at,
         })
 
     return out

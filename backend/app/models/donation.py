@@ -16,7 +16,7 @@ class Donation(Base):
     # HexAI details
     client_reference = Column(String, unique=True, index=True) # e.g., DON-12345
     amount = Column(Float)
-    status = Column(String, default="PENDING") # PENDING, SUCCEEDED, FAILED
+    status = Column(String, default="PENDING") # PENDING, SUCCEEDED, FAILED, REFUNDED
     # The gateway fee charged when this donation was credited. NULL on rows
     # credited before it was stored — read it with fees.recorded_collection_fee.
     collection_fee = Column(Float, nullable=True)
@@ -57,6 +57,9 @@ class Donation(Base):
     reconciled_at = Column(DateTime(timezone=True), nullable=True)
     
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # When the gateway gave the money back to the donor. Reports take the refund
+    # off on this day, not on the day of the payment.
+    refunded_at = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     campaign = relationship("Campaign", back_populates="donations")

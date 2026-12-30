@@ -169,7 +169,7 @@ function Overview({ data }: { data: CampaignOverview }) {
 
       <Section id="donations" title="Donations" sub={ds.first_at ? `First gift ${fmtDate(ds.first_at)} · latest ${fmtDate(ds.last_at!)}` : undefined}>
         <Stats>
-          <Stat label="Successful" value={ds.succeeded.toLocaleString("en-GB")} sub={`${ds.pending} pending · ${ds.failed} failed`} />
+          <Stat label="Successful" value={ds.succeeded.toLocaleString("en-GB")} sub={`${ds.pending} pending · ${ds.failed} failed${ds.refunded ? ` · ${ds.refunded} refunded` : ""}`} />
           <Stat label="Donors" value={ds.unique_donors.toLocaleString("en-GB")} sub={`${ds.anonymous_gifts} anonymous gifts`} />
           <Stat label="Average gift" value={money(ds.average)} sub={ds.largest ? `Largest ${money(ds.largest)}` : undefined} />
           <Stat label="Recurring" value={`${money(data.recurring.monthly_committed)}/mo`} sub={`${data.recurring.active_plans} active plans`} />

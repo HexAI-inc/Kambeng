@@ -14,7 +14,7 @@ from app.services.money import floor_dalasi
 
 logger = logging.getLogger(__name__)
 
-ResolutionSource = Literal["WEBHOOK", "MANUAL_ADMIN", "APS_CONFIRM"]
+ResolutionSource = Literal["WEBHOOK", "MANUAL_ADMIN"]
 TerminalDonationStatus = Literal["SUCCEEDED", "FAILED"]
 
 

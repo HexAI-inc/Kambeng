@@ -54,7 +54,7 @@ export function timeAgo(iso: string): string {
 
 const RAIL_LABELS: Record<string, string> = {
   wave: "Wave",
-  aps: "APS Mobile Money",
+  aps: "APS Mobile Money", // no longer offered; past donations still show it
   waychit_card: "Card",
   unknown: "Unknown",
 };

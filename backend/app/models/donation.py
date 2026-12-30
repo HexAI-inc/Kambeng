@@ -24,14 +24,13 @@ class Donation(Base):
     # "Class of 2009" — optional, only asked on campaigns with the class
     # board on. Powers the giving-by-graduating-class board.
     graduating_class = Column(Integer, nullable=True, index=True)
-    # Required by the gateway for Waychit Card and APS (identity/KYC step on
+    # Required by the gateway for Waychit Card (identity/KYC step on
     # their side) — not required for Wave, which has no such requirement.
     donor_email = Column(String, nullable=True)
 
-    # Gateway rail used (wave | waychit_card | aps), and — for APS's two-step
-    # OTP flow only — the gateway's transaction_id + request_token captured
-    # from the /collections/initiate response so /collections/{id}/confirm
-    # can be called once the donor submits the OTP they were texted.
+    # Gateway rail used (wave | waychit_card) and the gateway's transaction_id.
+    # Donations from before APS was removed can have provider "aps"; only those
+    # rows have a gateway_request_token.
     provider = Column(String, nullable=True)
     gateway_transaction_id = Column(String, nullable=True)
     gateway_request_token = Column(String, nullable=True)

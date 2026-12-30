@@ -23,7 +23,7 @@ All fees are configured in [backend/app/core/config.py](../backend/app/core/conf
 
 | Setting | Default | Applied |
 |---|---|---|
-| `HEXAI_COLLECTION_FEE_PERCENT` | 2% | Deducted by HPG from every successful **mobile-money donation** (Wave, APS) before it lands in the platform wallet |
+| `HEXAI_COLLECTION_FEE_PERCENT` | 2% | Deducted by HPG from every successful **mobile-money donation** (Wave; past APS donations paid the same) before it lands in the platform wallet |
 | `HEXAI_CARD_COLLECTION_FEE_PERCENT` | 6% | The same, for **card donations** — these run over Waychit, which carries the card schemes' own cut |
 | `HEXAI_WITHDRAWAL_FEE_PERCENT` | 2% | Deducted from every **withdrawal** (organizer and admin-commission alike), rounded **up** to the dalasi |
 | `HEXAI_MINIMUM_WITHDRAWAL_FEE_GMD` | D2 | Floor on that fee — 2% works out at D2 per D100, and anything below D100 is still charged D2 |

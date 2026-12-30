@@ -30,6 +30,14 @@ class PaymentMismatchError(Exception):
     """The gateway's record of this payment does not fit the donation."""
 
 
+def payment_fits(payment: dict, donation: Donation) -> bool:
+    """Same amount, in dalasi."""
+    try:
+        return payment.get("currency") == "GMD" and abs(float(payment.get("amount")) - donation.amount) < 0.01
+    except (TypeError, ValueError):
+        return False
+
+
 async def payment_outcome(donation: Donation) -> str | None:
     """"SUCCEEDED" or "FAILED" as the gateway has it, None while it is still open."""
     try:
@@ -43,15 +51,34 @@ async def payment_outcome(donation: Donation) -> str | None:
 
     payment = answer.get("data") or answer
     outcome = normalize_gateway_status(payment.get("status"))
-    if outcome == "SUCCEEDED":
-        amount, currency = payment.get("amount"), payment.get("currency")
-        try:
-            matches = currency == "GMD" and abs(float(amount) - donation.amount) < 0.01
-        except (TypeError, ValueError):
-            matches = False
-        if not matches:
-            raise PaymentMismatchError(f"The gateway has {amount} {currency}, the donation is {donation.amount:,.2f} GMD")
+    if outcome == "SUCCEEDED" and not payment_fits(payment, donation):
+        raise PaymentMismatchError(
+            f"The gateway has {payment.get('amount')} {payment.get('currency')}, the donation is {donation.amount:,.2f} GMD"
+        )
     return outcome
+
+
+def can_still_be_paid(donation: Donation) -> bool:
+    """Whether a payment may still credit this donation without an admin.
+    After a failed attempt the donor can try again on the same payment page. A
+    donation an admin rejected stays rejected until an admin approves it."""
+    return donation.status == "PENDING" or (
+        donation.status == "FAILED" and donation.reconciliation_source != "MANUAL_ADMIN"
+    )
+
+
+async def gateway_payments() -> dict[str, dict]:
+    """Every payment the gateway has, by our reference. The paid one wins if a
+    reference repeats. One request for each 100 payments."""
+    payments: dict[str, dict] = {}
+    offset = 0
+    while rows := (await hexai_service.list_collections(limit=100, offset=offset)).get("data") or []:
+        for row in rows:
+            known = payments.get(row["client_reference"])
+            if known is None or normalize_gateway_status(known["status"]) != "SUCCEEDED":
+                payments[row["client_reference"]] = row
+        offset += len(rows)
+    return payments
 
 
 async def report_mismatch(db: AsyncSession, client_reference: str, reason: str) -> None:
@@ -65,7 +92,7 @@ async def report_mismatch(db: AsyncSession, client_reference: str, reason: str) 
     ).scalars().all()
     body = (
         f"<p>Donation {html.escape(client_reference)} was not credited. {html.escape(reason)}.</p>"
-        f"<p>Compare it with the gateway, then approve or reject it at {settings.FRONTEND_URL}/admin/reconciliations</p>"
+        f"<p>Compare it with the gateway's record at {settings.FRONTEND_URL}/admin/gateway</p>"
     )
     for email in emails:
         await asyncio.to_thread(send_email, email, f"Kambeng: check payment {client_reference}", body)

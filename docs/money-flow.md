@@ -113,7 +113,7 @@ Step by step:
 **Asking HPG** ([gateway_check.py](../backend/app/services/gateway_check.py)). Before a pending donation changes, the API reads the payment at `collections/status/{ref}` with its own key:
 
 - Paid, with the same amount in GMD: credited. Failed, cancelled or expired: `FAILED`. Still open: nothing changes.
-- Another amount or currency, or a payment HPG does not know: nothing changes and admins get an email. After comparing, they approve or reject it in `/admin/reconciliations`.
+- Another amount or currency, or a payment HPG does not know: nothing changes and admins get an email. After comparing, they can compare it in `/admin/gateway`.
 - No answer: nothing changes, and the webhook answers 503 so that HPG sends the message again (5 attempts over about 51 minutes).
 
 In production, messages HPG marks as test traffic are ignored, for donations and payouts.
@@ -124,6 +124,7 @@ In production, messages HPG marks as test traffic are ignored, for donations and
 
 - **Idempotent**: re-delivering the same terminal status is a no-op.
 - **Conflict-safe**: a donation already finalized as `SUCCEEDED` cannot flip to `FAILED` (raises `DonationTransitionConflictError`) — no source can overwrite another.
+- **Paid after a failed try**: a donor can try again on the same payment page. `FAILED` becomes `SUCCEEDED` once, and only after HPG has just confirmed the payment. A donation an admin rejected stays rejected: if HPG then reports it paid, admins get an email, and only an admin can approve it (HPG is asked again). `/admin/gateway` lists every pending or failed donation that HPG has as paid.
 - On success it computes the HPG collection fee **at the rate for that donation's rail** (2% mobile money, 6% card), stores `hexai_fee`/`net_amount` on the ledger row, and **credits `campaign.amount_raised` with the NET amount** — D980 of a D1,000 Wave gift, D940 of the same gift by card, both whole dalasi. Goal progress (`goal.amount_raised`) gets the same net credit, and a `TARGET`-mode campaign auto-`CLOSED`s when it reaches its target.
 - Ledger row is flipped to `SUCCEEDED`/`FAILED` with reconciliation metadata (source, reason, admin, timestamp).
 

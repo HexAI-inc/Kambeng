@@ -34,7 +34,12 @@ from app.schemas.recurring_donation import (
     RecurringDonationUpdate,
     RecurringDonationListResponse,
 )
-from app.services.gateway_check import PaymentMismatchError, payment_outcome
+from app.services.gateway_check import (
+    GatewayUnavailableError,
+    PaymentMismatchError,
+    can_still_be_paid,
+    payment_outcome,
+)
 from app.services.hexai_service import HexAIGatewayError, HexAIPaymentService
 from app.services.email_service import (
     send_email,
@@ -89,6 +94,19 @@ async def approve_pending_donation(
     db: AsyncSession = Depends(get_db),
     current_admin: User = Depends(get_admin_user),
 ):
+    # A donation that failed can only be approved when the gateway has the money.
+    donation = (await db.execute(select(Donation).where(Donation.client_reference == client_reference))).scalars().first()
+    failed = donation is not None and donation.status == "FAILED"
+    if failed:
+        try:
+            paid = await payment_outcome(donation) == "SUCCEEDED"
+        except GatewayUnavailableError:
+            raise HTTPException(status_code=503, detail="The gateway did not answer. Try again in a few minutes.")
+        except PaymentMismatchError as exc:
+            raise HTTPException(status_code=409, detail=f"{exc}.")
+        if not paid:
+            raise HTTPException(status_code=409, detail="This donation failed and the gateway has no payment for it.")
+
     try:
         result = await reconcile_donation_status(
             db,
@@ -97,6 +115,7 @@ async def approve_pending_donation(
             source="MANUAL_ADMIN",
             reason=payload.reason,
             reviewed_by_admin_id=current_admin.id,
+            gateway_confirmed=failed,
         )
     except DonationNotFoundError:
         raise HTTPException(status_code=404, detail="Donation not found")
@@ -911,7 +930,7 @@ async def get_donation_status(
     """
     Public endpoint — lets the payment success page check donation state.
 
-    If the donation is still PENDING, this also queries HexAI directly
+    If the donation is not paid yet, this also queries HexAI directly
     and reconciles immediately if HexAI considers it terminal (SUCCEEDED
     or FAILED). This is the fallback for when the webhook is delayed or
     was never delivered.
@@ -927,17 +946,19 @@ async def get_donation_status(
     if not donation:
         raise HTTPException(status_code=404, detail="Donation not found")
 
-    # If still PENDING, ask HexAI for the real status and reconcile on the spot
-    if donation.status == "PENDING":
+    # Not paid yet as far as we know: ask HexAI for the real status and
+    # reconcile on the spot. FAILED too, because the donor may have tried again.
+    if can_still_be_paid(donation):
         try:
             outcome = await payment_outcome(donation)
-            if outcome is not None:
+            if outcome is not None and outcome != donation.status:
                 await reconcile_donation_status(
                     db,
                     client_reference=client_reference,
                     target_status=outcome,
                     source="WEBHOOK",
                     reason="hexai_poll_confirmed" if outcome == "SUCCEEDED" else "hexai_poll_failed",
+                    gateway_confirmed=True,
                 )
                 await db.refresh(donation)
 

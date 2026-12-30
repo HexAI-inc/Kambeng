@@ -14,6 +14,7 @@ from app.models.donation import Donation
 from app.services.gateway_check import (
     GatewayUnavailableError,
     PaymentMismatchError,
+    can_still_be_paid,
     payment_outcome,
     report_mismatch,
 )
@@ -231,10 +232,13 @@ async def hexai_webhook(
         if client_ref.startswith(DONATION_REFERENCE_PREFIXES):
             if status in {"SUCCEEDED", "FAILED"}:
                 found = await db.execute(select(Donation).where(Donation.client_reference == client_ref))
-                pending = found.scalars().first()
-                if pending is not None and pending.status == "PENDING":
+                current = found.scalars().first()
+                confirmed = current is not None and current.status != "SUCCEEDED" and current.status != status
+                if confirmed:
                     try:
-                        status = await payment_outcome(pending)
+                        status = await payment_outcome(current)
+                        if status == "SUCCEEDED" and not can_still_be_paid(current):
+                            raise PaymentMismatchError("It was paid after an admin rejected it")
                     except GatewayUnavailableError as exc:
                         logger.warning(
                             "Gateway did not confirm the payment",
@@ -258,6 +262,7 @@ async def hexai_webhook(
                         target_status=status,
                         source="WEBHOOK",
                         reason=f"hexai_status={status}",
+                        gateway_confirmed=confirmed,
                     )
                     donation = result["donation"]
                     logger.info(

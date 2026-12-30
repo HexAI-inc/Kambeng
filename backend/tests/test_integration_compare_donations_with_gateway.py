@@ -16,11 +16,8 @@ async def test_it_lists_every_difference_and_changes_nothing(db_session, monkeyp
             ("LATE", "SUCCEEDED", "100"), ("LATE", "FAILED", "100"), ("OTHER", "SUCCEEDED", "10")]
     rows = [{"client_reference": r, "status": s, "amount": a, "currency": "GMD"} for r, s, a in rows]
 
-    async def list_collections(self, *, limit, offset):
+    async def list_collections(*, limit, offset):
         return {"data": rows[offset:offset + 4]}  # two pages
-
-    async def no_wait(_seconds):
-        pass
 
     class Session:
         async def __aenter__(self):
@@ -29,8 +26,7 @@ async def test_it_lists_every_difference_and_changes_nothing(db_session, monkeyp
         async def __aexit__(self, *_):
             pass
 
-    monkeypatch.setattr(script.HexAIPaymentService, "list_collections", list_collections)
-    monkeypatch.setattr(script.asyncio, "sleep", no_wait)
+    monkeypatch.setattr("app.services.gateway_check.hexai_service.list_collections", list_collections)
     monkeypatch.setattr(script, "AsyncSessionLocal", Session)
     assert await script.compare() == 4
     lines = [" ".join(line.split(" campaign")[0].split()) for line in capsys.readouterr().out.splitlines()[:4]]

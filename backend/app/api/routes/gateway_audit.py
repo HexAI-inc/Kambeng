@@ -21,7 +21,9 @@ from app.db.database import get_db
 from app.models.campaign import Campaign
 from app.models.donation import Donation
 from app.models.user import User
+from app.services.gateway_check import gateway_payments, payment_fits
 from app.services.hexai_service import HexAIGatewayError, HexAIPaymentService
+from app.services.payout_service import normalize_gateway_status
 
 router = APIRouter(prefix="/admin/gateway", tags=["Gateway Audit"])
 logger = get_logger("gateway_audit")
@@ -109,40 +111,33 @@ async def gateway_verify_recipient(payload: VerifyRecipientRequest, _admin: User
 
 @router.get("/reconciliation")
 async def gateway_reconciliation(
-    limit: int = Query(default=30, ge=1, le=100),
     stale_after_minutes: int = Query(default=10, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(get_admin_user),
 ):
-    """Find donations we still show as PENDING but the gateway has already
-    resolved to a terminal state — the exact failure mode the webhook
-    event-name mismatch produced. Checks the most recent stale-PENDING
-    donations against HPG directly (not a bulk diff — cheap enough at this
-    platform's volume, and always current rather than depending on a
-    cached list)."""
+    """Donations the gateway has settled and we have not: still PENDING here, or
+    FAILED here but paid there. Compares every such donation with the gateway's
+    own list, so old unpaid ones never hide a new one."""
+    try:
+        payments = await gateway_payments()
+    except HexAIGatewayError as exc:
+        raise _passthrough_error(exc)
+
     cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
-    result = await db.execute(
-        select(Donation, Campaign.title)
-        .outerjoin(Campaign, Donation.campaign_id == Campaign.id)
-        .where(Donation.status == "PENDING", Donation.created_at <= cutoff)
-        .order_by(Donation.created_at.asc())
-        .limit(limit)
-    )
-    rows = result.all()
+    rows = (
+        await db.execute(
+            select(Donation, Campaign.title)
+            .outerjoin(Campaign, Donation.campaign_id == Campaign.id)
+            .where(Donation.status.in_(["PENDING", "FAILED"]), Donation.created_at <= cutoff)
+            .order_by(Donation.created_at.desc())
+        )
+    ).all()
 
-    checked = 0
     discrepancies = []
-    errors = []
     for donation, campaign_title in rows:
-        checked += 1
-        try:
-            gateway_response = await hexai_service.get_collection_status(donation.client_reference)
-        except Exception as exc:
-            errors.append({"client_reference": donation.client_reference, "error": str(exc)})
-            continue
-
-        gateway_status = (gateway_response.get("data") or gateway_response).get("status")
-        if gateway_status and gateway_status != "PENDING" and gateway_status != donation.status:
+        payment = payments.get(donation.client_reference)
+        gateway_status = normalize_gateway_status(payment["status"]) if payment else None
+        if gateway_status and gateway_status != donation.status:
             discrepancies.append({
                 "donation_id": donation.id,
                 "client_reference": donation.client_reference,
@@ -150,11 +145,13 @@ async def gateway_reconciliation(
                 "local_status": donation.status,
                 "gateway_status": gateway_status,
                 "amount": donation.amount,
+                "gateway_amount": f"{payment.get('amount')} {payment.get('currency')}",
+                "amount_matches": payment_fits(payment, donation),
                 "created_at": donation.created_at.isoformat() if donation.created_at else None,
             })
 
     logger.info(
         "Gateway reconciliation run",
-        extra={"action": "gateway_reconciliation", "checked": checked, "discrepancies": len(discrepancies)},
+        extra={"action": "gateway_reconciliation", "checked": len(rows), "discrepancies": len(discrepancies)},
     )
-    return {"checked": checked, "discrepancies": discrepancies, "errors": errors}
+    return {"checked": len(rows), "discrepancies": discrepancies}

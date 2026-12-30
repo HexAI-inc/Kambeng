@@ -32,24 +32,8 @@ for _module in pkgutil.iter_modules(app.models.__path__):
 
 from app.db.database import AsyncSessionLocal
 from app.models.donation import Donation
-from app.services.hexai_service import HexAIPaymentService
+from app.services.gateway_check import gateway_payments, payment_fits
 from app.services.payout_service import normalize_gateway_status
-
-PAGE = 100
-
-
-async def gateway_payments() -> dict[str, dict]:
-    """Every payment the gateway has, by our reference. The paid one wins if a reference repeats."""
-    service, payments, offset = HexAIPaymentService(), {}, 0
-    while rows := (await service.list_collections(limit=PAGE, offset=offset)).get("data") or []:
-        for row in rows:
-            known = payments.get(row["client_reference"])
-            if known is None or normalize_gateway_status(known["status"]) != "SUCCEEDED":
-                payments[row["client_reference"]] = row
-        offset += len(rows)
-        await asyncio.sleep(1)  # stay well inside the gateway's request limit
-    return payments
-
 
 async def compare() -> int:
     payments = await gateway_payments()
@@ -65,7 +49,7 @@ async def compare() -> int:
             kind = "PAID HERE, NOT THERE"
         elif d.status != "SUCCEEDED" and paid_there:
             kind = "PAID THERE, NOT HERE"
-        elif paid_there and (payment["currency"] != "GMD" or abs(float(payment["amount"]) - d.amount) >= 0.01):
+        elif paid_there and not payment_fits(payment, d):
             kind = "AMOUNT DIFFERS"
         else:
             continue

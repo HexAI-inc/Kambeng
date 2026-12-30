@@ -1,16 +1,25 @@
 "use client";
 
-import { Suspense } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { usePaymentStatus } from "@/hooks/use-frontend-data";
 
 const BLUE = "#14784a";
 const RED = "#d42f2f";
 
 function PaymentFailedContent() {
   const searchParams = useSearchParams();
-  const ref = searchParams?.get("ref");
+  const ref = searchParams?.get("ref") ?? null;
   const slug = searchParams?.get("slug");
+
+  // The payment can go through after all, so ask before saying it did not.
+  const router = useRouter();
+  const { payment } = usePaymentStatus(ref);
+  const isPaid = payment?.status === "SUCCEEDED";
+  useEffect(() => {
+    if (isPaid) router.replace(`/payment/success?${searchParams?.toString() ?? ""}`);
+  }, [isPaid, router, searchParams]);
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: "32px 16px" }}>
@@ -30,7 +39,10 @@ function PaymentFailedContent() {
         </div>
 
         <div style={{ fontSize: 14, color: "#626d66", lineHeight: 1.7, marginBottom: 28 }}>
-          Your payment was cancelled or could not be completed. No funds have been taken from your account.
+          Your payment was cancelled or could not be completed.{" "}
+          {payment?.status === "FAILED"
+            ? "No funds have been taken from your account."
+            : "If money has left your account, please do not pay again: we keep checking, and your donation is added as soon as the payment is confirmed."}
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

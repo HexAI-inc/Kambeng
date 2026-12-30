@@ -251,11 +251,9 @@ export default function QuickPayPage() {
       });
       const payload = await res.json().catch(() => ({})) as { status?: string; detail?: string };
       if (!res.ok) throw new Error(payload.detail ?? "Could not confirm the code. Please try again.");
-      if (payload.status === "SUCCEEDED") {
-        window.location.assign(`/payment/success?ref=${apsClientReference}&slug=${slug}`);
-      } else {
-        window.location.assign(`/payment/failed?ref=${apsClientReference}&slug=${slug}`);
-      }
+      // Not failed, but no answer yet: the success page waits for the confirmation.
+      const page = payload.status === "FAILED" ? "failed" : "success";
+      window.location.assign(`/payment/${page}?ref=${apsClientReference}&slug=${slug}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not confirm the code. Please try again.");
       setIsSubmitting(false);

@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from datetime import UTC, datetime, date, timedelta
 import uuid, time
+import httpx
 from app.models.payout import Payout
 from app.models.organization import WithdrawalRequest, WithdrawalRequestStatus
 from app.models.user import User
@@ -276,6 +277,16 @@ async def initiate_donation(
         # Gateway-side validation (e.g. a missing required field) — surface
         # the real message rather than a flattened 500.
         raise HTTPException(status_code=400, detail=exc.message)
+    except httpx.TransportError as exc:
+        # The donor has no payment link or code yet, so nothing can be paid.
+        logger.warning(
+            "Gateway did not answer a new payment in time",
+            extra={"action": "initiate_donation_timeout", "client_reference": client_reference, "error": repr(exc)},
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="The payment service is slow at the moment. No money has been taken. Please wait a minute, then try again.",
+        ) from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -370,6 +381,19 @@ async def confirm_aps_donation(
     except HexAIGatewayError as exc:
         # Wrong/expired OTP etc — surface HPG's message so the donor can retry.
         raise HTTPException(status_code=400, detail=exc.message)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The payment service cannot be reached. No money has been taken. Please try again in a minute.",
+        ) from exc
+    except httpx.TransportError as exc:
+        # The code was sent, so the wallet may have been charged. The donation
+        # stays open; the message or the scheduled check settles it.
+        logger.warning(
+            "Gateway did not answer a payment code in time",
+            extra={"action": "aps_confirm_timeout", "client_reference": payload.client_reference, "error": repr(exc)},
+        )
+        return ApsConfirmResponse(status="PENDING", client_reference=payload.client_reference)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -922,6 +946,20 @@ async def cancel_withdrawal_request(
     return _request_read(request, current_user, campaign.organization)
 
 
+HEXAI_POLL_SECONDS = 15
+_asked_hexai_at: dict[str, float] = {}
+
+
+def _may_ask_hexai(client_reference: str) -> bool:
+    now = time.monotonic()
+    for reference in [r for r, asked in _asked_hexai_at.items() if now - asked >= HEXAI_POLL_SECONDS]:
+        del _asked_hexai_at[reference]
+    if client_reference in _asked_hexai_at:
+        return False
+    _asked_hexai_at[client_reference] = now
+    return True
+
+
 @router.get("/donations/{client_reference}/status")
 async def get_donation_status(
     client_reference: str,
@@ -934,6 +972,9 @@ async def get_donation_status(
     and reconciles immediately if HexAI considers it terminal (SUCCEEDED
     or FAILED). This is the fallback for when the webhook is delayed or
     was never delivered.
+
+    The page asks every few seconds. HexAI is asked at most once in
+    HEXAI_POLL_SECONDS for each donation, to stay within its request limit.
     """
     from app.services.payment_reconciliation import (
         reconcile_donation_status,
@@ -948,7 +989,7 @@ async def get_donation_status(
 
     # Not paid yet as far as we know: ask HexAI for the real status and
     # reconcile on the spot. FAILED too, because the donor may have tried again.
-    if can_still_be_paid(donation):
+    if can_still_be_paid(donation) and _may_ask_hexai(client_reference):
         try:
             outcome = await payment_outcome(donation)
             if outcome is not None and outcome != donation.status:

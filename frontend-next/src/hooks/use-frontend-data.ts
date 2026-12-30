@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { api, getMyProfile } from "@/lib/api";
@@ -1597,4 +1598,32 @@ export function useToggleCampaignSubscription() {
       queryClient.invalidateQueries({ queryKey: ["my-subscriptions"] });
     },
   });
+}
+
+export type PaymentStatus = {
+  client_reference: string;
+  status: "PENDING" | "SUCCEEDED" | "FAILED";
+  amount: number;
+  campaign_slug: string | null;
+  campaign_title: string | null;
+};
+
+/** Asks for a payment's status every few seconds until it is settled, for a
+ * minute. `isWaiting` is true during that time. */
+export function usePaymentStatus(reference: string | null) {
+  const [minuteOver, setMinuteOver] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setMinuteOver(true), 60_000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const { data } = useQuery({
+    queryKey: ["payment-status", reference],
+    enabled: Boolean(reference),
+    retry: false,
+    refetchInterval: ({ state }) => (minuteOver || (state.data && state.data.status !== "PENDING") ? false : 5000),
+    queryFn: async () => (await api.get<PaymentStatus>(`/payments/donations/${reference}/status`)).data,
+  });
+  const isOpen = !data || data.status === "PENDING";
+  return { payment: data, isWaiting: Boolean(reference) && isOpen && !minuteOver };
 }

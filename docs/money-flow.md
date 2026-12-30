@@ -104,9 +104,10 @@ Step by step:
 
 1. **Initiate.** The API asks HPG for a collection session *first*; only if HPG accepts does it write a `Donation` row (`status=PENDING`, optionally attributed to a `CampaignGoal` via `goal_id`, and linked to the donor's account via `user_id` when they're logged in — anonymous quick-pay stays unlinked) and a mirrored `TransactionLedger` row (`DONATION`, `PENDING`, gross = net at this point since fees aren't known to be owed until success). Linked donations power the donor's giving history at `GET /payments/donations/me`.
 2. **Donor pays** on the Wave page HPG returned. Kambeng is not in that loop.
-3. **Resolution.** Exactly one of four paths finalizes the donation — all of them funnel through `reconcile_donation_status`, which is the **only** function allowed to move donation money state:
+3. **Resolution.** Exactly one of five paths finalizes the donation — all of them funnel through `reconcile_donation_status`, which is the **only** function allowed to move donation money state:
    - **Webhook** (`POST /webhooks/hexai`, HMAC-verified against `HEXAI_WEBHOOK_SECRET`): `DON-`/`REC-` references with a terminal status. The message only says which payment to look at: the API asks HPG for that payment, and HPG's answer decides (see below).
-   - **Client poll** (`GET /payments/donations/{ref}/status`): the payment success page polls; if the donation is still PENDING the API asks HPG the same way and reconciles on the spot (source `WEBHOOK`, reason `hexai_poll_confirmed`). This covers lost webhooks.
+   - **Client poll** (`GET /payments/donations/{ref}/status`): the payment success page polls; if the donation is still PENDING the API asks HPG the same way and reconciles on the spot (source `WEBHOOK`, reason `hexai_poll_confirmed`). The page asks every five seconds for a minute; the API asks HPG at most once in 15 seconds for each donation.
+   - **Scheduled check** (every five minutes, [pending_donations.py](../backend/app/services/pending_donations.py)): finds a payment when no message arrives and the donor does not come back (source `WEBHOOK`, reason `scheduled_check`). See below.
    - **Stripe confirm** (see Flow 2).
    - **Manual admin** (`POST /payments/admin/donations/{ref}/approve|reject`): audited via `DONATION_MANUAL_APPROVED`.
 
@@ -117,6 +118,10 @@ Step by step:
 - No answer: nothing changes, and the webhook answers 503 so that HPG sends the message again (5 attempts over about 51 minutes).
 
 In production, messages HPG marks as test traffic are ignored, for donations and payouts.
+
+**The scheduled check** runs in the worker. It reads HPG's list of paid payments of the last day, and asks about each open donation: every run in its first hour, then once an hour, then once a day, for a week. After that, `/admin/gateway` still finds it. New donations go first, and one run makes at most 15 requests, because HPG accepts 100 in 15 minutes from us, donors included. If the job has not finished for about 15 minutes, admins get an email, then one every six hours. That email comes from the worker itself, so it cannot tell that the worker is down.
+
+**When HPG is slow.** Starting a payment and confirming a code wait up to 45 seconds. If a new payment gets no answer, the donor is asked to wait and try again: without a payment link nothing can be paid. If a code gets no answer, the wallet may have been charged, so the donation stays `PENDING` and the donor sees "Waiting for confirmation".
 
 `scripts/compare_donations_with_gateway.py` lists every donation that differs from HPG's own list. It changes nothing.
 

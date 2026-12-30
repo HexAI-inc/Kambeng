@@ -2,6 +2,10 @@ import httpx
 from app.core.config import settings
 from app.services.money import is_whole_dalasi
 
+# The gateway asks Wave, APS or the card company while we wait, which can take
+# half a minute.
+PAYMENT_TIMEOUT = httpx.Timeout(45, connect=5)
+
 
 class HexAIGatewayError(Exception):
     """Carries HPG's structured error (status/code/message) instead of a
@@ -85,7 +89,7 @@ class HexAIPaymentService:
         if customer_email:
             payload["customer_email"] = customer_email
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=PAYMENT_TIMEOUT) as client:
             response = await client.post(
                 f"{self.base_url}/collections/initiate",
                 json=payload,
@@ -105,7 +109,7 @@ class HexAIPaymentService:
         donor can be shown an accurate, retryable message."""
         payload = {"otp": otp, "request_token": request_token}
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=PAYMENT_TIMEOUT) as client:
             response = await client.post(
                 f"{self.base_url}/collections/{transaction_id}/confirm",
                 json=payload,

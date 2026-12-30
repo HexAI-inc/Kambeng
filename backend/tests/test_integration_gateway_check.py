@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
+from app.api.routes import payments
 from app.api.routes.auth import get_admin_user
 from app.core.config import settings
 from app.main import app as fastapi_app
@@ -53,6 +54,7 @@ def gateway(monkeypatch):
         return gateway.answer
 
     monkeypatch.setattr(gateway_check.hexai_service, "get_collection_status", get_collection_status)
+    monkeypatch.setattr(payments, "HEXAI_POLL_SECONDS", 0)
     return gateway
 
 

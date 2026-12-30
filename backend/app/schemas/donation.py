@@ -58,7 +58,7 @@ class ApsConfirmRequest(BaseModel):
 
 
 class ApsConfirmResponse(BaseModel):
-    status: str  # SUCCEEDED | FAILED
+    status: str  # SUCCEEDED | FAILED | PENDING (no answer yet)
     client_reference: str
 
 class DonationRead(DonationBase):

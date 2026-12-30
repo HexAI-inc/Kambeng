@@ -69,6 +69,8 @@ async def reconcile_donation_status(
         )
 
     if not idempotent:
+        # Read the fee rule before the donation changes, so it is saved in one go.
+        rule = await collection_rule(db, rail_of(donation.provider), at=donation.created_at)
         reconciled_at = _now_utc()
         donation.status = target_status
         donation.reconciliation_source = source
@@ -100,7 +102,6 @@ async def reconcile_donation_status(
             # paid after it. The fee is a whole dalasi, rounded as that rule
             # says. It is stored on the donation, so a later rate change never
             # alters what this one was charged.
-            rule = await collection_rule(db, rail_of(donation.provider), at=donation.created_at)
             collection_fee = rule.fee(donation.amount)
             net_received = floor_dalasi(donation.amount - collection_fee)
             donation.collection_fee = collection_fee

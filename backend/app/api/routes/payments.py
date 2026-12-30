@@ -34,6 +34,7 @@ from app.schemas.recurring_donation import (
     RecurringDonationUpdate,
     RecurringDonationListResponse,
 )
+from app.services.gateway_check import PaymentMismatchError, payment_outcome
 from app.services.hexai_service import HexAIGatewayError, HexAIPaymentService
 from app.services.email_service import (
     send_email,
@@ -929,30 +930,14 @@ async def get_donation_status(
     # If still PENDING, ask HexAI for the real status and reconcile on the spot
     if donation.status == "PENDING":
         try:
-            hexai_data = await hexai_service.get_collection_status(client_reference)
-            # HexAI returns status inside data.status or top-level status
-            hexai_status = (
-                hexai_data.get("data", {}).get("status")
-                or hexai_data.get("status")
-                or ""
-            ).upper()
-
-            if hexai_status in ("SUCCEEDED", "SUCCESS", "COMPLETED"):
+            outcome = await payment_outcome(donation)
+            if outcome is not None:
                 await reconcile_donation_status(
                     db,
                     client_reference=client_reference,
-                    target_status="SUCCEEDED",
+                    target_status=outcome,
                     source="WEBHOOK",
-                    reason="hexai_poll_confirmed",
-                )
-                await db.refresh(donation)
-            elif hexai_status in ("FAILED", "CANCELLED", "REJECTED", "EXPIRED"):
-                await reconcile_donation_status(
-                    db,
-                    client_reference=client_reference,
-                    target_status="FAILED",
-                    source="WEBHOOK",
-                    reason=f"hexai_poll_{hexai_status.lower()}",
+                    reason="hexai_poll_confirmed" if outcome == "SUCCEEDED" else "hexai_poll_failed",
                 )
                 await db.refresh(donation)
 
@@ -961,7 +946,7 @@ async def get_donation_status(
                 extra={
                     "action": "hexai_poll",
                     "client_reference": client_reference,
-                    "hexai_status": hexai_status,
+                    "hexai_status": outcome,
                     "donation_status": donation.status,
                 },
             )
@@ -969,6 +954,11 @@ async def get_donation_status(
             pass  # edge case; leave donation as PENDING
         except DonationTransitionConflictError:
             pass  # already terminal — refresh to pick it up
+        except PaymentMismatchError as exc:
+            logger.error(
+                "Payment does not match its donation",
+                extra={"action": "donation_payment_mismatch", "client_reference": client_reference, "reason": str(exc)},
+            )
         except Exception as exc:
             # HexAI unreachable — log and fall through; return current DB state
             logger.warning(

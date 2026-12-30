@@ -105,10 +105,20 @@ Step by step:
 1. **Initiate.** The API asks HPG for a collection session *first*; only if HPG accepts does it write a `Donation` row (`status=PENDING`, optionally attributed to a `CampaignGoal` via `goal_id`, and linked to the donor's account via `user_id` when they're logged in — anonymous quick-pay stays unlinked) and a mirrored `TransactionLedger` row (`DONATION`, `PENDING`, gross = net at this point since fees aren't known to be owed until success). Linked donations power the donor's giving history at `GET /payments/donations/me`.
 2. **Donor pays** on the Wave page HPG returned. Kambeng is not in that loop.
 3. **Resolution.** Exactly one of four paths finalizes the donation — all of them funnel through `reconcile_donation_status`, which is the **only** function allowed to move donation money state:
-   - **Webhook** (`POST /webhooks/hexai`, HMAC-verified against `HEXAI_WEBHOOK_SECRET`): `DON-`/`REC-` references with a terminal status.
-   - **Client poll** (`GET /payments/donations/{ref}/status`): the payment success page polls; if the donation is still PENDING the API asks HPG's `collections/status/{ref}` directly and reconciles on the spot (source `WEBHOOK`, reason `hexai_poll_confirmed`). This covers lost webhooks.
+   - **Webhook** (`POST /webhooks/hexai`, HMAC-verified against `HEXAI_WEBHOOK_SECRET`): `DON-`/`REC-` references with a terminal status. The message only says which payment to look at: the API asks HPG for that payment, and HPG's answer decides (see below).
+   - **Client poll** (`GET /payments/donations/{ref}/status`): the payment success page polls; if the donation is still PENDING the API asks HPG the same way and reconciles on the spot (source `WEBHOOK`, reason `hexai_poll_confirmed`). This covers lost webhooks.
    - **Stripe confirm** (see Flow 2).
    - **Manual admin** (`POST /payments/admin/donations/{ref}/approve|reject`): audited via `DONATION_MANUAL_APPROVED`.
+
+**Asking HPG** ([gateway_check.py](../backend/app/services/gateway_check.py)). Before a pending donation changes, the API reads the payment at `collections/status/{ref}` with its own key:
+
+- Paid, with the same amount in GMD: credited. Failed, cancelled or expired: `FAILED`. Still open: nothing changes.
+- Another amount or currency, or a payment HPG does not know: nothing changes and admins get an email. After comparing, they approve or reject it in `/admin/reconciliations`.
+- No answer: nothing changes, and the webhook answers 503 so that HPG sends the message again (5 attempts over about 51 minutes).
+
+In production, messages HPG marks as test traffic are ignored, for donations and payouts.
+
+`scripts/compare_donations_with_gateway.py` lists every donation that differs from HPG's own list. It changes nothing.
 
 **What `reconcile_donation_status` guarantees** (all under `SELECT ... FOR UPDATE`):
 

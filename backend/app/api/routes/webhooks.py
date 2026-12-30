@@ -10,6 +10,13 @@ from typing import Dict, Any
 from app.db.database import get_db
 from app.core.config import settings
 from app.core.logging_config import get_logger
+from app.models.donation import Donation
+from app.services.gateway_check import (
+    GatewayUnavailableError,
+    PaymentMismatchError,
+    payment_outcome,
+    report_mismatch,
+)
 from app.services.payment_reconciliation import (
     DonationNotFoundError,
     DonationTransitionConflictError,
@@ -108,6 +115,14 @@ def _verify_signature(payload_body: bytes, signature: str) -> bool:
         return False
 
 
+def _is_test_message(request: Request, transaction: dict) -> bool:
+    """The gateway marks its test traffic with a header, and most of it in the body too."""
+    environment = transaction.get("environment")
+    return bool(request.headers.get("x-hexai-sandbox")) or (
+        environment is not None and str(environment).upper() != "LIVE"
+    )
+
+
 @router.post("/hexai")
 async def hexai_webhook(
     request: Request,
@@ -168,6 +183,13 @@ async def hexai_webhook(
         },
     )
 
+    if settings.ENVIRONMENT.lower() == "prod" and _is_test_message(request, transaction):
+        logger.warning(
+            "Test message ignored",
+            extra={"action": "hexai_webhook_test_ignored", "client_reference": client_ref, "eventType": event},
+        )
+        return {"status": "success", "message": "Test message ignored"}
+
     # -----------------------------------------
     # SCENARIO B: CAMPAIGN PAYOUT OR ADMIN COMMISSION PAYOUT
     # Payout events have arrived under varying event names, so match on the
@@ -208,6 +230,27 @@ async def hexai_webhook(
         # -----------------------------------------
         if client_ref.startswith(DONATION_REFERENCE_PREFIXES):
             if status in {"SUCCEEDED", "FAILED"}:
+                found = await db.execute(select(Donation).where(Donation.client_reference == client_ref))
+                pending = found.scalars().first()
+                if pending is not None and pending.status == "PENDING":
+                    try:
+                        status = await payment_outcome(pending)
+                    except GatewayUnavailableError as exc:
+                        logger.warning(
+                            "Gateway did not confirm the payment",
+                            extra={"action": "donation_webhook_unconfirmed", "client_reference": client_ref, "error": str(exc)},
+                        )
+                        # An error answer makes the gateway send the message again.
+                        raise HTTPException(status_code=503, detail="Payment not confirmed yet, send again")
+                    except PaymentMismatchError as exc:
+                        await report_mismatch(db, client_ref, str(exc))
+                        status = None
+                    if status is None:
+                        logger.warning(
+                            "Donation left as it is",
+                            extra={"action": "donation_webhook_not_applied", "client_reference": client_ref, "webhook_status": raw_status},
+                        )
+                        return {"status": "success", "message": "Webhook processed successfully"}
                 try:
                     result = await reconcile_donation_status(
                         db,

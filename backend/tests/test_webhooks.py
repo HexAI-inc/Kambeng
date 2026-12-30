@@ -45,12 +45,12 @@ class _FakeResult:
 
 class FakeDB:
     def __init__(self, donation, campaign):
-        # donation lookup, ledger lookup (none), campaign lookup, then the
+        # donation lookup before asking the gateway, donation lookup, ledger lookup (none), campaign lookup, then the
         # promotions engine's donor_fee_free_day and matched_donation
         # lookups (empty — no promotions configured), and (since this test's
         # donation pushes the campaign past its target) the completion
         # rebate's milestone_completion_rebate lookup (also empty).
-        self._queue = [donation, None, campaign, [], [], []]
+        self._queue = [donation, donation, None, campaign, [], [], []]
         self.commits = 0
 
     async def execute(self, _query):
@@ -71,7 +71,11 @@ class FakeRequest:
 
 
 @pytest.mark.asyncio
-async def test_hexai_webhook_marks_donation_success():
+async def test_hexai_webhook_marks_donation_success(monkeypatch):
+    async def paid(_reference):
+        return {"data": {"status": "SUCCEEDED", "amount": "50.00", "currency": "GMD"}}
+
+    monkeypatch.setattr("app.services.gateway_check.hexai_service.get_collection_status", paid)
     payload_dict = {
         "event": "transaction.completed",
         "transaction": {

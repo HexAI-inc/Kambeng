@@ -54,6 +54,7 @@ from app.services.payment_reconciliation import (
     reconcile_donation_status,
 )
 from app.services.campaign_audit import adjustments_by_campaign, payout_debit, stored_total_is_backed
+from app.services.donation_refunds import refund_donation
 from app.services.fees import withdrawal_fee
 from app.services.money import floor_dalasi, split_whole_dalasi
 from app.services.payout_service import apply_payout_status, normalize_gateway_status
@@ -590,7 +591,7 @@ async def execute_withdrawal(
     if net_amount < 1:
         raise HTTPException(
             status_code=400,
-            detail=f"Withdrawal amount too small. After fees ({hexai_fee:.0f} GMD HexAI + {platform_commission:.0f} GMD platform) you would receive less than 1 GMD. Minimum withdrawal: {hexai_fee + platform_commission + 1:.0f} GMD"
+            detail=f"Withdrawal amount too small. After {hexai_fee + platform_commission:.0f} GMD in fees you would receive less than 1 GMD. Minimum withdrawal: {hexai_fee + platform_commission + 1:.0f} GMD"
         )
 
     # 4.5 The payment rail refuses payouts carrying butut precision — a net of
@@ -992,7 +993,10 @@ async def get_donation_status(
     if can_still_be_paid(donation) and _may_ask_hexai(client_reference):
         try:
             outcome = await payment_outcome(donation)
-            if outcome is not None and outcome != donation.status:
+            if outcome == "REFUNDED":
+                await refund_donation(db, client_reference=client_reference)
+                await db.refresh(donation)
+            elif outcome is not None and outcome != donation.status:
                 await reconcile_donation_status(
                     db,
                     client_reference=client_reference,

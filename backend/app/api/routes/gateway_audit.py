@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.auth import get_admin_user
@@ -21,9 +21,8 @@ from app.db.database import get_db
 from app.models.campaign import Campaign
 from app.models.donation import Donation
 from app.models.user import User
-from app.services.gateway_check import gateway_payments, payment_fits
+from app.services.gateway_check import gateway_payments, gateway_status, payment_fits
 from app.services.hexai_service import HexAIGatewayError, HexAIPaymentService
-from app.services.payout_service import normalize_gateway_status
 
 router = APIRouter(prefix="/admin/gateway", tags=["Gateway Audit"])
 logger = get_logger("gateway_audit")
@@ -116,19 +115,26 @@ async def gateway_reconciliation(
     _admin: User = Depends(get_admin_user),
 ):
     """Donations the gateway has settled and we have not: still PENDING here, or
-    FAILED here but paid there. Compares every such donation with the gateway's
+    FAILED here but paid there, or refunded there and not here. Compares every such donation with the gateway's
     own list, so old unpaid ones never hide a new one."""
     try:
         payments = await gateway_payments()
     except HexAIGatewayError as exc:
         raise _passthrough_error(exc)
 
+    refunded = [ref for ref, payment in payments.items() if gateway_status(payment["status"]) == "REFUNDED"]
     cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
     rows = (
         await db.execute(
             select(Donation, Campaign.title)
             .outerjoin(Campaign, Donation.campaign_id == Campaign.id)
-            .where(Donation.status.in_(["PENDING", "FAILED"]), Donation.created_at <= cutoff)
+            .where(
+                or_(
+                    Donation.status.in_(["PENDING", "FAILED"]),
+                    and_(Donation.status == "SUCCEEDED", Donation.client_reference.in_(refunded)),
+                ),
+                Donation.created_at <= cutoff,
+            )
             .order_by(Donation.created_at.desc())
         )
     ).all()
@@ -136,14 +142,14 @@ async def gateway_reconciliation(
     discrepancies = []
     for donation, campaign_title in rows:
         payment = payments.get(donation.client_reference)
-        gateway_status = normalize_gateway_status(payment["status"]) if payment else None
-        if gateway_status and gateway_status != donation.status:
+        status = gateway_status(payment["status"]) if payment else None
+        if status and status != donation.status:
             discrepancies.append({
                 "donation_id": donation.id,
                 "client_reference": donation.client_reference,
                 "campaign_title": campaign_title,
                 "local_status": donation.status,
-                "gateway_status": gateway_status,
+                "gateway_status": status,
                 "amount": donation.amount,
                 "gateway_amount": f"{payment.get('amount')} {payment.get('currency')}",
                 "amount_matches": payment_fits(payment, donation),

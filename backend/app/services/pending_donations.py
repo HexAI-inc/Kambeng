@@ -10,6 +10,9 @@ minutes and looks in two ways:
      Wave or the card company itself. New donations come first and are asked
      about in every run, older ones once an hour, then once a day, for a week.
 
+It also looks for refunds we did not hear about, with one request for the
+gateway's list of refunded payments.
+
 The gateway accepts 100 requests in 15 minutes from us, donors included, so one
 run makes at most MAX_REQUESTS.
 """
@@ -17,11 +20,12 @@ run makes at most MAX_REQUESTS.
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.donation import Donation
 from app.services import gateway_check
+from app.services.donation_refunds import refund_donation
 from app.services.gateway_check import PaymentMismatchError, can_still_be_paid, payment_outcome
 from app.services.payment_reconciliation import DonationTransitionConflictError, reconcile_donation_status
 
@@ -94,6 +98,9 @@ async def _settle(db: AsyncSession, donation: Donation) -> bool:
         outcome = await payment_outcome(donation)
         if outcome is None or outcome == donation.status:
             return False
+        if outcome == "REFUNDED":
+            await refund_donation(db, client_reference=reference)
+            return False
         result = await reconcile_donation_status(
             db,
             client_reference=reference,
@@ -117,15 +124,20 @@ async def check_pending_donations() -> int:
     from app.db.database import AsyncSessionLocal
 
     now = datetime.now(UTC)
+    refunds = await gateway_check.hexai_service.list_collections(status="REFUNDED", limit=100, offset=0)
+    refunded = {row["client_reference"] for row in refunds.get("data") or []}
     async with AsyncSessionLocal() as db:
         donations = (
             await db.execute(
                 select(Donation).where(
-                    Donation.status.in_(["PENDING", "FAILED"]), Donation.created_at >= now - GIVE_UP_AFTER
+                    or_(
+                        and_(Donation.status.in_(["PENDING", "FAILED"]), Donation.created_at >= now - GIVE_UP_AFTER),
+                        and_(Donation.status != "REFUNDED", Donation.client_reference.in_(refunded)),
+                    )
                 )
             )
         ).scalars().all()
-    donations = [donation for donation in donations if can_still_be_paid(donation)]
+    donations = [d for d in donations if can_still_be_paid(d) or d.client_reference in refunded]
     for reference in _last_asked.keys() - {donation.client_reference for donation in donations}:
         del _last_asked[reference]
     if not donations:
@@ -133,11 +145,12 @@ async def check_pending_donations() -> int:
 
     # A third for the list, so that it cannot use up the requests for the questions.
     paid, requests = await _paid_references(now, MAX_REQUESTS // 3)
-    listed = sorted((d for d in donations if d.client_reference in paid), key=_longest_waiting)
-    others = _due([d for d in donations if d.client_reference not in paid], now)
+    known = paid | refunded
+    listed = sorted((d for d in donations if d.client_reference in known), key=_longest_waiting)
+    others = _due([d for d in donations if d.client_reference not in known], now)
 
     credited = failures = 0
-    for donation in (listed + others)[: MAX_REQUESTS - requests]:
+    for donation in (listed + others)[: MAX_REQUESTS - 1 - requests]:
         _last_asked[donation.client_reference] = now
         try:
             async with AsyncSessionLocal() as db:

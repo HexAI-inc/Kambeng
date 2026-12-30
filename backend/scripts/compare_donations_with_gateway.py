@@ -2,10 +2,11 @@
 """Compare our donations with the gateway's own list of payments.
 
 Read-only: prints differences and changes nothing. Needs the live gateway key,
-so run it where the API runs. Three kinds of difference:
+so run it where the API runs. Four kinds of difference:
 
   PAID HERE, NOT THERE   we credited a donation the gateway has not been paid
   PAID THERE, NOT HERE   the gateway was paid and we did not credit it
+  REFUNDED THERE ONLY    the donor got the money back and we still count it
   AMOUNT DIFFERS         both say paid, for different amounts
 
 Usage:
@@ -32,8 +33,7 @@ for _module in pkgutil.iter_modules(app.models.__path__):
 
 from app.db.database import AsyncSessionLocal
 from app.models.donation import Donation
-from app.services.gateway_check import gateway_payments, payment_fits
-from app.services.payout_service import normalize_gateway_status
+from app.services.gateway_check import gateway_payments, gateway_status, payment_fits
 
 async def compare() -> int:
     payments = await gateway_payments()
@@ -43,9 +43,12 @@ async def compare() -> int:
     found = 0
     for d in donations:
         payment = payments.get(d.client_reference)
-        paid_there = payment is not None and normalize_gateway_status(payment["status"]) == "SUCCEEDED"
+        status = gateway_status(payment["status"]) if payment else None
+        paid_there = status == "SUCCEEDED"
         there = f"{payment['status']} {payment['amount']} {payment['currency']}" if payment else "unknown"
-        if d.status == "SUCCEEDED" and not paid_there:
+        if status == "REFUNDED" and d.status != "REFUNDED":
+            kind = "REFUNDED THERE ONLY"
+        elif d.status == "SUCCEEDED" and not paid_there:
             kind = "PAID HERE, NOT THERE"
         elif d.status != "SUCCEEDED" and paid_there:
             kind = "PAID THERE, NOT HERE"

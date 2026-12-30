@@ -5,7 +5,7 @@ promotions engine add to. Nothing recomputes it, so a credit applied twice
 (the webhook/poll race) or a credit with no record behind it stays forever
 and can be withdrawn. This module recomputes each total from its sources:
 
-  donations   — whole-dalasi net of every SUCCEEDED donation, on its own rail
+  donations   — whole-dalasi net of every SUCCEEDED donation, at the fee it was charged
   promotions  — fee waivers and matches applied to those donations, plus
                 completion/transparency rebates (withdrawal fee waivers lower
                 the commission instead and never credit the campaign)
@@ -31,7 +31,8 @@ from app.models.donation import Donation
 from app.models.payout import Payout
 from app.models.promotion import PromoApplication, Promotion, PromoType
 from app.models.user import User
-from app.services.fees import collection_fee as fee_for_collection
+from app.services.fee_changes import collection_rule
+from app.services.fees import RAIL_CARD, RAIL_MOBILE_MONEY, recorded_collection_fee
 from app.services.money import floor_dalasi
 
 logger = logging.getLogger(__name__)
@@ -55,8 +56,9 @@ class WriteOffNotAllowedError(ValueError):
 
 
 def donation_net(donation: Donation) -> float:
-    """What a SUCCEEDED donation credits its campaign before promotions."""
-    return floor_dalasi(donation.amount - fee_for_collection(donation.amount, donation.provider))
+    """What a SUCCEEDED donation credited its campaign before promotions, at
+    the fee it was charged then (not today's rate)."""
+    return floor_dalasi(donation.amount - recorded_collection_fee(donation))
 
 
 def payout_debit(payout: Payout) -> float:
@@ -268,8 +270,8 @@ async def build_campaign_audit(db: AsyncSession, *, threshold: float = FLAG_THRE
             "flagged_campaigns": flagged,
             **{key: round(value, 2) for key, value in totals.items()},
             "commissions_written_off": await commissions_written_off(db),
-            "fee_rate_mobile_money": settings.HEXAI_COLLECTION_FEE_PERCENT,
-            "fee_rate_card": settings.HEXAI_CARD_COLLECTION_FEE_PERCENT,
+            "fee_rate_mobile_money": (await collection_rule(db, RAIL_MOBILE_MONEY)).rate,
+            "fee_rate_card": (await collection_rule(db, RAIL_CARD)).rate,
         },
         "campaigns": rows,
     }

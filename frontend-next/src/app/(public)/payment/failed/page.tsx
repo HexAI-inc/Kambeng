@@ -16,7 +16,7 @@ function PaymentFailedContent() {
   // The payment can go through after all, so ask before saying it did not.
   const router = useRouter();
   const { payment } = usePaymentStatus(ref);
-  const isPaid = payment?.status === "SUCCEEDED";
+  const isPaid = payment?.status === "SUCCEEDED" || payment?.status === "REFUNDED";
   useEffect(() => {
     if (isPaid) router.replace(`/payment/success?${searchParams?.toString() ?? ""}`);
   }, [isPaid, router, searchParams]);

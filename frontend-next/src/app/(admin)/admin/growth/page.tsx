@@ -101,7 +101,7 @@ function Legend({ items }: { items: { label: string; color: string }[] }) {
   );
 }
 
-type TipItem = { dataKey: string; name: string; value: number; color: string; payload: { month?: string; is_partial?: boolean } };
+type TipItem = { dataKey: string; name: string; value: number; color: string; payload: { month?: string; is_partial?: boolean; refunded?: number } };
 function ChartTip({ active, payload, money }: { active?: boolean; payload?: TipItem[]; money?: boolean }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
@@ -114,6 +114,7 @@ function ChartTip({ active, payload, money }: { active?: boolean; payload?: TipI
           <b>{money ? fmtGMD(p.value) : p.value.toLocaleString("en-GB")}</b>
         </div>
       ))}
+      {payload[0].dataKey === "gmv" && Boolean(row.refunded) && <div className="gr-tip-row">Refunded<b>{fmtGMD(row.refunded ?? 0)}</b></div>}
     </div>
   );
 }
@@ -451,7 +452,7 @@ function Report({ data }: { data: GrowthMetrics }) {
       <motion.footer {...fadeUp(0.41)} className="gr-method">
         <h3>How these numbers are measured</h3>
         <ul>
-          <li><b>Processed</b> is the gross amount donors paid on successful donations, before gateway fees.</li>
+          <li><b>Processed</b> is the gross amount donors paid on successful donations, before gateway fees. A refund comes off the month it was made, not the month of the donation.</li>
           <li><b>Revenue</b> is Kambeng&apos;s platform commission on completed organizer withdrawals. Payment-gateway fees are excluded; they are not Kambeng income.</li>
           <li><b>Paid out</b> is the net amount delivered to organizers&apos; Wave accounts.</li>
           <li><b>Users</b> excludes staff accounts. <b>KYC-verified</b> is the share of users with approved identity documents.</li>

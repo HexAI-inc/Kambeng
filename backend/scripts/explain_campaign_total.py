@@ -33,8 +33,7 @@ from app.models.campaign import Campaign
 from app.models.donation import Donation
 from app.models.ledger import TransactionLedger, TransactionType
 from app.models.promotion import PromoApplication, Promotion
-from app.services.fees import collection_fee as fee_for_collection
-from app.services.money import floor_dalasi
+from app.services.campaign_audit import donation_net as credited_net
 
 
 async def explain(slug_or_id: str) -> None:
@@ -57,7 +56,7 @@ async def explain(slug_or_id: str) -> None:
         donation_net = 0.0
         print("Donations:")
         for d in donations:
-            net = floor_dalasi(d.amount - fee_for_collection(d.amount, d.provider)) if d.status == "SUCCEEDED" else 0.0
+            net = credited_net(d) if d.status == "SUCCEEDED" else 0.0
             donation_net += net
             print(
                 f"  id={d.id} ref={d.client_reference} amount={d.amount:.2f} provider={d.provider} "

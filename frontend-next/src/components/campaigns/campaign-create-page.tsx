@@ -12,6 +12,7 @@ import { isAxiosError } from "axios";
 import { AppButton, AppCard, AppForm, AppInput, AppSelect, useAppFeedback } from "@/components/ui";
 import { useCreateCampaign } from "@/hooks/use-create-campaign";
 import { CampaignClassificationFields } from "@/components/campaigns/campaign-classification-fields";
+import { FeeChangeNotice } from "@/components/fees/fee-change-notice";
 import { BeneficiaryFields } from "@/components/campaigns/beneficiary-fields";
 import { useMyOrganizations } from "@/hooks/use-frontend-data";
 import type { CampaignDiscoveryItem } from "@/types/frontend";
@@ -228,6 +229,8 @@ export function CampaignCreatePage({ variant }: CampaignCreatePageProps) {
             </button>
           </Link>
         </motion.div>
+
+        <FeeChangeNotice />
 
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.1fr) minmax(320px, 0.9fr)", gap: 16, alignItems: "start" }}>
           <motion.div {...fadeUp(0.06)} style={{ display: "flex", flexDirection: "column", gap: 12 }}>

@@ -18,6 +18,8 @@ function StatusChip({ status }: { status: string }) {
   const map: Record<string, { color: string; bg: string }> = {
     SUCCEEDED: { color: GREEN, bg: "#e4f3ec" },
     FAILED:    { color: "#d42f2f", bg: "#fde9e9" },
+    REFUNDED:  { color: "#56625b", bg: "rgba(21,32,26,0.06)" },
+    REVERSED:  { color: "#56625b", bg: "rgba(21,32,26,0.06)" },
     PENDING:   { color: "#e8650f", bg: "#fcede2" },
   };
   const s = map[status] ?? map.PENDING;
@@ -101,7 +103,7 @@ export default function CampaignReportDetailPage() {
               >
                 <div style={{ fontSize: 12, color: "#6e7872" }}>#{t.id}</div>
                 <span style={{ fontSize: 10, fontWeight: 700, padding: "3px 9px", borderRadius: 20, color: BLUE, background: "#e8f2ed", textTransform: "uppercase" }}>{String(t.transaction_type)}</span>
-                <StatusChip status={String(t.status)} />
+                <StatusChip status={t.transaction_type === "DONATION" && t.status === "REVERSED" ? "REFUNDED" : String(t.status)} />
                 <div style={{ fontSize: 13, color: "#15201a" }}>{t.gross_amount}</div>
                 <div style={{ fontSize: 13, color: GREEN }}>{t.net_amount}</div>
                 <div style={{ fontSize: 11, color: "#6e7872", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.external_reference || "—"}</div>

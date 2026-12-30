@@ -23,6 +23,7 @@ function StatusChip({ status }: { status: string }) {
     SUCCEEDED: { color: GREEN,     bg: "#e9f5ef", border: "rgba(31,153,96,0.25)", label: "Completed" },
     PENDING:   { color: "#e8650f", bg: "#fdf0e7", border: "rgba(232,101,15,0.25)", label: "Pending" },
     FAILED:    { color: RED,       bg: "#fdecec",  border: "rgba(239,68,68,0.25)",  label: "Failed" },
+    REFUNDED:  { color: "#56625b", bg: "rgba(21,32,26,0.06)", border: "rgba(21,32,26,0.12)", label: "Refunded" },
   };
   const s = map[status] ?? map.PENDING;
   return <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", padding: "3px 9px", borderRadius: 20, color: s.color, background: s.bg, border: `1px solid ${s.border}`, whiteSpace: "nowrap" }}>{s.label}</span>;

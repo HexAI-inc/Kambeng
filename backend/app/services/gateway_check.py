@@ -30,6 +30,12 @@ class PaymentMismatchError(Exception):
     """The gateway's record of this payment does not fit the donation."""
 
 
+def gateway_status(raw_status: object) -> str | None:
+    """"SUCCEEDED", "FAILED" or "REFUNDED". None while it is open, or while a
+    refund is on its way."""
+    return "REFUNDED" if str(raw_status).strip().upper() == "REFUNDED" else normalize_gateway_status(raw_status)
+
+
 def payment_fits(payment: dict, donation: Donation) -> bool:
     """Same amount, in dalasi."""
     try:
@@ -39,7 +45,7 @@ def payment_fits(payment: dict, donation: Donation) -> bool:
 
 
 async def payment_outcome(donation: Donation) -> str | None:
-    """"SUCCEEDED" or "FAILED" as the gateway has it, None while it is still open."""
+    """"SUCCEEDED", "FAILED" or "REFUNDED" as the gateway has it, None while it is still open."""
     try:
         answer = await hexai_service.get_collection_status(donation.client_reference)
     except HexAIGatewayError as exc:
@@ -50,8 +56,8 @@ async def payment_outcome(donation: Donation) -> str | None:
         raise GatewayUnavailableError(str(exc) or type(exc).__name__) from exc
 
     payment = answer.get("data") or answer
-    outcome = normalize_gateway_status(payment.get("status"))
-    if outcome == "SUCCEEDED" and not payment_fits(payment, donation):
+    outcome = gateway_status(payment.get("status"))
+    if outcome in {"SUCCEEDED", "REFUNDED"} and not payment_fits(payment, donation):
         raise PaymentMismatchError(
             f"The gateway has {payment.get('amount')} {payment.get('currency')}, the donation is {donation.amount:,.2f} GMD"
         )
@@ -68,21 +74,21 @@ def can_still_be_paid(donation: Donation) -> bool:
 
 
 async def gateway_payments() -> dict[str, dict]:
-    """Every payment the gateway has, by our reference. The paid one wins if a
-    reference repeats. One request for each 100 payments."""
+    """Every payment the gateway has, by our reference. The one that was paid wins
+    if a reference repeats. One request for each 100 payments."""
     payments: dict[str, dict] = {}
     offset = 0
     while rows := (await hexai_service.list_collections(limit=100, offset=offset)).get("data") or []:
         for row in rows:
             known = payments.get(row["client_reference"])
-            if known is None or normalize_gateway_status(known["status"]) != "SUCCEEDED":
+            if known is None or gateway_status(known["status"]) not in {"SUCCEEDED", "REFUNDED"}:
                 payments[row["client_reference"]] = row
         offset += len(rows)
     return payments
 
 
 async def report_mismatch(db: AsyncSession, client_reference: str, reason: str) -> None:
-    """Tell the admins about a payment that was not credited because it does not fit."""
+    """Tell the admins about a payment that changed nothing because it does not fit."""
     logger.error(
         "Payment does not match its donation",
         extra={"action": "donation_payment_mismatch", "client_reference": client_reference, "reason": reason},
@@ -91,7 +97,7 @@ async def report_mismatch(db: AsyncSession, client_reference: str, reason: str) 
         await db.execute(select(User.email).where(User.role == "ADMIN", User.is_active.is_(True), User.email.isnot(None)))
     ).scalars().all()
     body = (
-        f"<p>Donation {html.escape(client_reference)} was not credited. {html.escape(reason)}.</p>"
+        f"<p>Donation {html.escape(client_reference)} was left as it is. {html.escape(reason)}.</p>"
         f"<p>Compare it with the gateway's record at {settings.FRONTEND_URL}/admin/gateway</p>"
     )
     for email in emails:

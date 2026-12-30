@@ -26,6 +26,8 @@ function StatusChip({ status }: { status: string }) {
   const map: Record<string, { color: string; bg: string }> = {
     SUCCEEDED: { color: GREEN,     bg: "#e4f3ec" },
     FAILED:    { color: "#d42f2f", bg: "#fde9e9" },
+    REFUNDED:  { color: "#56625b", bg: "rgba(21,32,26,0.06)" },
+    REVERSED:  { color: "#56625b", bg: "rgba(21,32,26,0.06)" },
     PENDING:   { color: "#e8650f", bg: "#fcede2" },
   };
   const s = map[status] ?? map.PENDING;
@@ -167,7 +169,7 @@ export default function AdminReportsPage() {
           renderRow={(t: AdminTransaction) => [
             <Link key="campaign" href={`/admin/reports/campaign/${t.campaign_id}`} style={{ color: "#15201a", fontSize: 13, fontWeight: 600, textDecoration: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block" }}>{campaignNameById[String(t.campaign_id)] ?? `Campaign ${t.campaign_id}`}</Link>,
             <TypeChip key="type" type={String(t.transaction_type)} />,
-            <StatusChip key="status" status={String(t.status)} />,
+            <StatusChip key="status" status={t.transaction_type === "DONATION" && t.status === "REVERSED" ? "REFUNDED" : String(t.status)} />,
             <span key="gross" style={{ fontSize: 13, color: "#15201a" }}>{Number(t.gross_amount).toLocaleString(undefined, { maximumFractionDigits: 0 })} <span style={{ fontSize: 10, color: "#6e7872" }}>GMD</span></span>,
             <span key="net" style={{ fontSize: 13, color: GREEN, fontWeight: 700 }}>{Number(t.net_amount).toLocaleString(undefined, { maximumFractionDigits: 0 })} <span style={{ fontSize: 10, color: "#6e7872" }}>GMD</span></span>,
             <span key="ref" style={{ fontSize: 11, color: "#56625b", fontFamily: "monospace" }}>{t.external_reference || "—"}</span>,

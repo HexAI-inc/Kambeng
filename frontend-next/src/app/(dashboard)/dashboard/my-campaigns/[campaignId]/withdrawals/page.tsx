@@ -5,8 +5,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { motion } from "framer-motion";
 
-import { useAppFeedback } from "@/components/ui";
-import { useCampaignWithdrawalSummary, useSessionProfile, useWithdrawCampaignFunds } from "@/hooks/use-frontend-data";
+import { AppAlert, useAppFeedback } from "@/components/ui";
+import { useCampaignWithdrawalSummary, useFees, useSessionProfile, useWithdrawCampaignFunds } from "@/hooks/use-frontend-data";
+import { FeeChangeNotice } from "@/components/fees/fee-change-notice";
 import { WithdrawalRequestsPanel } from "@/components/campaigns/withdrawal-requests";
 
 const BLUE = "#14784a";
@@ -68,10 +69,11 @@ export default function CampaignWithdrawalsPage() {
     Number.isNaN(campaignId) ? undefined : campaignId,
     true,
   );
+  const { data: fees } = useFees();
   const [grossAmount, setGrossAmount] = useState("");
 
   const kycApproved = me?.kyc_status === "APPROVED";
-  // Clamp: legacy over-withdrawn campaigns can report a negative balance
+  // Clamp: an over-withdrawn campaign reports a negative balance, shown below
   const availableBalance = Math.max(0, summary?.available_balance ?? 0);
   const withdrawalHistory = summary?.withdrawal_history ?? [];
   const orgBlocked = Boolean(summary?.withdrawal_blocked_reason);
@@ -79,20 +81,13 @@ export default function CampaignWithdrawalsPage() {
   const payoutNumber = summary?.payout_wave_number ?? me?.wave_number;
   const needsApproval = summary?.approval_threshold != null && Number(grossAmount) > summary.approval_threshold;
 
-  // Live payout preview — estimates mirroring the server's fee structure; the
-  // server recomputes exact figures on submit. HPG bills 2% rounded up with a
-  // D2 floor (so D2 on anything up to D100), and Kambeng adds its flat D10.
-  const WAVE_FEE_RATE = 0.02;
-  const WAVE_FEE_MIN_GMD = 2;
+  // Live payout preview — an estimate mirroring the server, which recomputes
+  // the exact figures on submit. Gateway fees came off when the donations were
+  // collected, so Kambeng's flat D10 is the only deduction here.
   const PLATFORM_FEE_GMD = 10;
   const parsedAmount = Number(grossAmount);
   const previewValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
-  // Mirror the server exactly — showing a net the campaigner will not actually
-  // receive is how the sub-dalasi payout failure stayed hidden.
-  const previewWaveFee = previewValid
-    ? Math.max(Math.ceil(parsedAmount * WAVE_FEE_RATE), WAVE_FEE_MIN_GMD)
-    : 0;
-  const previewNet = previewValid ? parsedAmount - previewWaveFee - PLATFORM_FEE_GMD : 0;
+  const previewNet = previewValid ? parsedAmount - PLATFORM_FEE_GMD : 0;
 
   const handleWithdraw = async () => {
     if (!summary) {
@@ -223,8 +218,26 @@ export default function CampaignWithdrawalsPage() {
               </div>
             </motion.div>
 
+            {summary.available_balance < 0 && (
+              <AppAlert
+                type="warning"
+                showIcon
+                title={`${Math.abs(summary.available_balance).toLocaleString()} GMD more was withdrawn than this campaign now holds`}
+                description="This happens when a donation is refunded after the money was withdrawn. New donations fill the gap first. You can withdraw again after that."
+              />
+            )}
+
+            <FeeChangeNotice />
+
             <motion.div {...fadeUp(0.1)} style={{ background: "#ffffff", border: "1px solid rgba(21,32,26,0.07)", borderRadius: 16, padding: 24, maxWidth: isDesktop ? 560 : undefined }}>
-              <div style={{ fontSize: 15, fontWeight: 800, color: "#15201a", marginBottom: 16 }}>Request Withdrawal</div>
+              <div style={{ fontSize: 15, fontWeight: 800, color: "#15201a", marginBottom: fees ? 6 : 16 }}>Request Withdrawal</div>
+              {fees && (
+                <div style={{ fontSize: 12, color: "#56625b", lineHeight: 1.6, marginBottom: 16 }}>
+                  <div>Card donations: {fees.card.fee}.</div>
+                  <div>Mobile money donations: {fees.mobile_money.fee}.</div>
+                  <div>Each withdrawal: {fees.withdrawal_fee_gmd} GMD.</div>
+                </div>
+              )}
 
               <div style={{ display: "grid", gap: 14 }}>
                 <div>
@@ -266,9 +279,6 @@ export default function CampaignWithdrawalsPage() {
                       <span>Withdrawal</span><span>{parsedAmount.toLocaleString()} GMD</span>
                     </div>
                     <div style={{ display: "flex", justifyContent: "space-between", color: "#626d66" }}>
-                      <span>Wave processing fee (2%, min {WAVE_FEE_MIN_GMD} GMD)</span><span>−{previewWaveFee.toLocaleString()} GMD</span>
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "space-between", color: "#626d66" }}>
                       <span>Platform fee</span><span>−{PLATFORM_FEE_GMD} GMD</span>
                     </div>
                     <div style={{ borderTop: "1px solid rgba(21,32,26,0.08)", paddingTop: 8, display: "flex", justifyContent: "space-between", fontWeight: 800, color: previewNet > 0 ? GREEN : "#d42f2f" }}>
@@ -276,11 +286,10 @@ export default function CampaignWithdrawalsPage() {
                       <span>{previewNet > 0 ? previewNet.toLocaleString() : "0"} GMD</span>
                     </div>
                     <div style={{ fontSize: 12, color: "#56625b" }}>
-                      Wave sends whole dalasi only. The {WAVE_FEE_MIN_GMD} GMD minimum processing fee applies to
-                      any withdrawal up to {Math.round(WAVE_FEE_MIN_GMD / WAVE_FEE_RATE).toLocaleString()} GMD.
+                      Payment fees were already taken when the donations came in. Wave sends whole dalasi only.
                     </div>
                     {previewNet <= 0 && (
-                      <div style={{ fontSize: 12, color: "#d42f2f" }}>Amount is too small to cover the fees.</div>
+                      <div style={{ fontSize: 12, color: "#d42f2f" }}>Amount is too small to cover the fee.</div>
                     )}
                   </div>
                 )}

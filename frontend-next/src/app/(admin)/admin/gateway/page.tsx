@@ -258,7 +258,7 @@ export default function AdminGatewayPage() {
           </button>
         </div>
         <p style={{ margin: "8px 0 12px", fontSize: 12, color: "#56625b", lineHeight: 1.6 }}>
-          Compares donations we show as PENDING or FAILED with the gateway&apos;s own record. Finds payments that arrived without us noticing.
+          Compares donations we show as PENDING or FAILED with the gateway&apos;s own record. Finds payments and refunds that we did not notice.
         </p>
         {reconResult && (
           <div>

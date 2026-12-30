@@ -25,7 +25,7 @@
     <div style="height:10px"></div>
     <div class="detail">
       <div class="detail-label">Fees deducted</div>
-      <div class="detail-value" style="font-size:13px;font-weight:500;">HexAI {{ hexai_fee }} GMD &nbsp;·&nbsp; Platform {{ platform_fee }} GMD</div>
+      <div class="detail-value" style="font-size:13px;font-weight:500;">{% if hexai_fee != "0" %}HexAI {{ hexai_fee }} GMD &nbsp;·&nbsp; {% endif %}Platform {{ platform_fee }} GMD</div>
     </div>
     <div style="height:10px"></div>
     <div class="detail">

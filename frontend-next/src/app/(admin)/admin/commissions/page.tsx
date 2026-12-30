@@ -140,9 +140,8 @@ export default function AdminCommissionsPage() {
             </div>
             <div style={{ fontSize: 12, color: "#6e7872", marginBottom: 18 }}>
               Funds will be sent to <span style={{ color: "#15201a", fontFamily: "monospace" }}>{payoutAccount?.wave_number}</span> via Wave.
-              HexAI deducts a 2% processing fee on the payout, with a 2 GMD minimum (so 2 GMD on anything up
-              to 100 GMD). Wave only sends whole dalasi — any remaining bututs stay in the available balance
-              for the next withdrawal.
+              No fee is deducted from the payout. Wave only sends whole dalasi — any remaining bututs stay in
+              the available balance for the next withdrawal.
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div>

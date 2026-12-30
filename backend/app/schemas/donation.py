@@ -67,7 +67,7 @@ class DonationRead(DonationBase):
     goal_id: Optional[int] = None
     graduating_class: Optional[int] = None
     client_reference: str # The DON-12345 reference sent to HexAI
-    status: str # PENDING, SUCCEEDED, FAILED
+    status: str # PENDING, SUCCEEDED, FAILED, REFUNDED
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

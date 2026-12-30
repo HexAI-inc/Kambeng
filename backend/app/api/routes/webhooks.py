@@ -18,6 +18,7 @@ from app.services.gateway_check import (
     payment_outcome,
     report_mismatch,
 )
+from app.services.donation_refunds import RefundAmountError, refund_donation, tell_admins
 from app.services.payment_reconciliation import (
     DonationNotFoundError,
     DonationTransitionConflictError,
@@ -222,6 +223,43 @@ async def hexai_webhook(
             )
         return {"status": "success", "message": "Webhook processed successfully"}
 
+    # -----------------------------------------
+    # SCENARIO C: A DONATION WENT BACK TO THE DONOR
+    # The gateway is asked first, as for a payment. A refund we can't book is
+    # never dropped quietly: an admin is told.
+    # -----------------------------------------
+    if event == "payment.refunded":
+        raw_amount = transaction.get("amount")
+        try:
+            amount = float(raw_amount) if raw_amount is not None else None
+            found = await db.execute(select(Donation).where(Donation.client_reference == client_ref))
+            current = found.scalars().first()
+            if current is not None and current.status != "REFUNDED" and await payment_outcome(current) != "REFUNDED":
+                raise PaymentMismatchError("The gateway's own record does not show this refund")
+            await refund_donation(
+                db,
+                client_reference=client_ref,
+                amount=amount,
+                completed_at=transaction.get("completed_at"),
+            )
+        except GatewayUnavailableError as exc:
+            logger.warning(
+                "Gateway did not confirm the refund",
+                extra={"action": "refund_webhook_unconfirmed", "client_reference": client_ref, "error": str(exc)},
+            )
+            # An error answer makes the gateway send the message again.
+            raise HTTPException(status_code=503, detail="Refund not confirmed yet, send again")
+        except (DonationNotFoundError, RefundAmountError, PaymentMismatchError, ValueError) as exc:
+            await db.rollback()
+            await tell_admins(
+                db,
+                subject="A refund could not be booked",
+                problem="The gateway reported a refund, but Kambeng could not take it off a campaign.",
+                facts=[("Reference", client_ref or "none"), ("Amount", f"{raw_amount} GMD"), ("Reason", str(exc))],
+                next_step="Find the donation, compare it with the gateway, and correct the campaign's total by hand.",
+            )
+        return {"status": "success", "message": "Webhook processed successfully"}
+
     # HexAI's docs now name donation events "payment.succeeded"/"payment.failed"
     # (older payloads used "transaction.completed"). Accept both so a gateway
     # naming change never silently strands donations in PENDING.
@@ -233,7 +271,7 @@ async def hexai_webhook(
             if status in {"SUCCEEDED", "FAILED"}:
                 found = await db.execute(select(Donation).where(Donation.client_reference == client_ref))
                 current = found.scalars().first()
-                confirmed = current is not None and current.status != "SUCCEEDED" and current.status != status
+                confirmed = current is not None and current.status not in {"SUCCEEDED", "REFUNDED", status}
                 if confirmed:
                     try:
                         status = await payment_outcome(current)
@@ -249,6 +287,9 @@ async def hexai_webhook(
                     except PaymentMismatchError as exc:
                         await report_mismatch(db, client_ref, str(exc))
                         status = None
+                    if status == "REFUNDED":  # paid, and given back before we heard of the payment
+                        await refund_donation(db, client_reference=client_ref)
+                        return {"status": "success", "message": "Webhook processed successfully"}
                     if status is None:
                         logger.warning(
                             "Donation left as it is",

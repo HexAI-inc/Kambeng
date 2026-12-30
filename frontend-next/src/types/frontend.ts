@@ -446,6 +446,7 @@ export type GrowthMonth = {
   cumulative_users: number;
   kyc_approved: number;
   gmv: number;
+  refunded: number;
   donations: number;
   unique_donors: number;
   new_donors: number;
@@ -461,6 +462,7 @@ export type GrowthMetrics = {
   current_month: string;
   headline: {
     gmv_total: number;
+    refunded_total: number;
     revenue_total: number;
     take_rate_pct: number | null;
     paid_out_total: number;
@@ -538,6 +540,7 @@ export type OverviewDonation = {
   reconciliation_source: string | null;
   reconciliation_reason: string | null;
   reconciled_at: string | null;
+  refunded_at: string | null;
   created_at: string;
 };
 
@@ -610,7 +613,7 @@ export type CampaignOverview = {
     spending: SpendingSummary;
   };
   donation_stats: {
-    succeeded: number; pending: number; failed: number; unique_donors: number; anonymous_gifts: number;
+    succeeded: number; pending: number; failed: number; refunded: number; unique_donors: number; anonymous_gifts: number;
     gross: number; net: number; average: number | null; largest: number | null; first_at: string | null; last_at: string | null;
     by_provider: { provider: string; count: number; gross: number }[];
   };
@@ -726,6 +729,7 @@ export type AdminDonation = {
   reconciliation_reason: string | null;
   reconciled_by_admin_id: number | null;
   reconciled_at: string | null;
+  refunded_at?: string | null;
 };
 
 // Campaign money audit (GET /admin/reconciliation/campaigns)
@@ -930,4 +934,48 @@ export type AdminSearchResponse = {
   total: number;
   total_pages: number;
   items: AdminSearchResultItem[];
+};
+
+export type FeeRail = "card" | "mobile_money";
+
+/** A rail's fee before and after a change. old_fee and new_fee are ready to show. */
+export type FeeComparison = {
+  rail: FeeRail;
+  old_percent: number;
+  new_percent: number;
+  old_fee: string;
+  new_fee: string;
+  /** What a campaign gets from a donation, before and after. */
+  examples: { donation: number; before: number; after: number }[];
+};
+
+export type UpcomingFeeChange = FeeComparison & {
+  /** "2027-01-16": the new fee counts from 00:00 in The Gambia. */
+  starts_on: string;
+};
+
+export type FeesResponse = {
+  card: { percent: number; fee: string };
+  mobile_money: { percent: number; fee: string };
+  withdrawal_fee_gmd: number;
+  upcoming: UpcomingFeeChange[];
+};
+
+export type FeeNoticeCounts = { sent: number; refused: number; unclear: number; waiting: number };
+
+export type FeeChange = UpcomingFeeChange & {
+  id: number;
+  planned_start: string;
+  status: "SENDING_EMAILS" | "ANNOUNCED" | "STARTED" | "CANCELLED";
+  created_at: string;
+  created_by: string | null;
+  announcement: FeeNoticeCounts;
+  cancellation: FeeNoticeCounts;
+  problems: { email: string | null; problem: string }[];
+};
+
+export type FeeChangeList = {
+  first_allowed_start: string;
+  active_users: number;
+  items: FeeChange[];
 };

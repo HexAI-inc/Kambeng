@@ -40,6 +40,21 @@ export function fmtDate(d: string | Date): string {
   });
 }
 
+/** A plain day from the API ("2027-01-16") as "16 January 2027", in any time zone. */
+export function fmtDay(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** Fee rail inside a sentence: "card", "mobile money". */
+export function feeRailLabel(rail: string): string {
+  return rail.replace(/_/g, " ");
+}
+
 /** "just now", "5m ago", "3h ago", "12d ago", then a date. */
 export function timeAgo(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));

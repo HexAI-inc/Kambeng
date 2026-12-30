@@ -40,6 +40,7 @@ def gateway(monkeypatch, integration_session_factory):
         down = False
         asked: list = []
         pages: list = []
+        refund_lists = 0
 
     gateway = Gateway()
     gateway.paid, gateway.listed, gateway.asked, gateway.pages = {}, [], [], []
@@ -54,6 +55,9 @@ def gateway(monkeypatch, integration_session_factory):
         return {"data": {"status": "SUCCEEDED" if amount else "PENDING", "amount": amount or "100.00", "currency": "GMD"}}
 
     async def list_collections(*, status, limit, offset):
+        if status == "REFUNDED":
+            gateway.refund_lists += 1
+            return {"data": []}
         assert status == "SUCCEEDED"
         gateway.pages.append(offset)
         return {"data": gateway.listed[offset:offset + limit]}
@@ -150,7 +154,7 @@ async def test_every_open_donation_gets_its_turn_within_the_request_limit(db_ses
         await _donate(db_session, campaign, f"OLD-{i}", age=timedelta(days=2))
     for run in range(1, 4):
         await check_pending_donations()
-        assert len(gateway.asked) + len(gateway.pages) <= run * MAX_REQUESTS
+        assert len(gateway.asked) + len(gateway.pages) + gateway.refund_lists <= run * MAX_REQUESTS
     # Each was asked about once; again only after a day.
     assert sorted(gateway.asked) == sorted({f"OLD-{i}" for i in range(20)})
 

@@ -31,7 +31,8 @@ from app.models.donation import Donation
 from app.models.payout import Payout
 from app.models.promotion import PromoApplication, Promotion, PromoType
 from app.models.user import User
-from app.services.fees import recorded_collection_fee
+from app.services.fee_changes import collection_rule
+from app.services.fees import RAIL_CARD, RAIL_MOBILE_MONEY, recorded_collection_fee
 from app.services.money import floor_dalasi
 
 logger = logging.getLogger(__name__)
@@ -269,8 +270,8 @@ async def build_campaign_audit(db: AsyncSession, *, threshold: float = FLAG_THRE
             "flagged_campaigns": flagged,
             **{key: round(value, 2) for key, value in totals.items()},
             "commissions_written_off": await commissions_written_off(db),
-            "fee_rate_mobile_money": settings.HEXAI_COLLECTION_FEE_PERCENT,
-            "fee_rate_card": settings.HEXAI_CARD_COLLECTION_FEE_PERCENT,
+            "fee_rate_mobile_money": (await collection_rule(db, RAIL_MOBILE_MONEY)).rate,
+            "fee_rate_card": (await collection_rule(db, RAIL_CARD)).rate,
         },
         "campaigns": rows,
     }

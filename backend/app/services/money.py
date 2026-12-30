@@ -14,11 +14,11 @@ hold: a balance is never larger than the money behind it, and a payout's
 sub-dalasi remainder is carried forward (`split_whole_dalasi`) rather than
 dropped, so the campaigner keeps it.
 
-`ceil_dalasi` exists for one case: a percentage fee on payouts (see
-withdrawal_fee in app/services/fees.py). The gateway charges none today, but
-recording less than we are billed would leave the wallet short, so it rounds up.
-Collection fees stay floored — the sub-dalasi difference there comes out of
-the platform's margin rather than the campaign's credit.
+`ceil_dalasi` is for fees we are billed (see app/services/fees.py): the
+collection fee, from the first announced fee change of its rail, and a
+percentage fee on payouts, which the gateway doesn't charge today. Recording
+less than we are billed would leave the wallet short. Until that first change
+starts, a collection fee still rounds down.
 
 Either way the amounts entering are whole and the fees are whole, so
 `gross == net + fees` holds exactly in whole dalasi.
@@ -56,8 +56,8 @@ def floor_dalasi(amount: float | int | Decimal) -> float:
 
 
 def ceil_dalasi(amount: float | int | Decimal) -> float:
-    """Round up to a whole dalasi — only for a fee the gateway bills us at a
-    rounded-up rate, where recording less would leave the wallet short."""
+    """Round up to a whole dalasi — only for a fee we are billed, where
+    recording less would leave the wallet short."""
     bututs = to_bututs(amount)
     if bututs < 0:
         raise ValueError(f"Cannot round a negative amount: {amount}")

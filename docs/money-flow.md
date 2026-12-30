@@ -25,6 +25,8 @@ All fees are configured in [backend/app/core/config.py](../backend/app/core/conf
 |---|---|---|
 | `HEXAI_COLLECTION_FEE_PERCENT` | 2% | Deducted by HPG from every successful **mobile-money donation** (Wave, APS) before it lands in the platform wallet |
 | `HEXAI_CARD_COLLECTION_FEE_PERCENT` | 6% | The same, for **card donations**, which run over Waychit |
+| `HEXAI_MINIMUM_COLLECTION_FEE_GMD`, `HEXAI_MINIMUM_COLLECTION_FEE_PERCENT` | D1, 0 | Minimum fee on a mobile-money donation: an amount plus a share of the gift. Counts from the first announced change of that rail |
+| `HEXAI_CARD_MINIMUM_COLLECTION_FEE_GMD`, `HEXAI_CARD_MINIMUM_COLLECTION_FEE_PERCENT` | D1, 5% | The same, for card donations |
 | `HEXAI_WITHDRAWAL_FEE_PERCENT` | 0 | The gateway does not charge payouts, so no gateway fee comes off a **withdrawal** (organizer or admin-commission) |
 | `HEXAI_MINIMUM_WITHDRAWAL_FEE_GMD` | 0 | Smallest gateway fee on a withdrawal. It applies even when the percentage is 0, so both must be 0 for "no fee" |
 | `PLATFORM_FIXED_COMMISSION_GMD` | D10 | Kambeng's flat commission per organizer withdrawal, per the TOR — this is the platform's revenue |
@@ -34,6 +36,25 @@ All fees are configured in [backend/app/core/config.py](../backend/app/core/conf
 The rate is the **rail's**, not a flat platform number: [fees.py](../backend/app/services/fees.py) picks it from `Donation.provider`, so a D1,000 card gift credits D940 where the same gift over Wave credits D980.
 
 **A donation keeps the fee it was charged.** The fee is stored on the donation (`Donation.collection_fee`) when it is credited, and the campaign audit, the admin pages and the scripts read it from there. Donations credited before the fee was stored have none; they were charged 2% on mobile money and 6% on cards, and `recorded_collection_fee` in fees.py keeps those two rates for them. Changing a rate setting therefore never changes a past figure. Withdrawals store their own fees on the `payouts` row, so past ones keep the 2% they paid.
+
+### Announced fee changes
+
+The two collection rates above are only the **starting** rates. An admin changes a rail's fee on the admin page **Fees**, and [fee_changes.py](../backend/app/services/fee_changes.py) does the rest:
+
+- **14 days' notice.** The new fee starts at 00:00 on a day that begins at least 14 full days later. An earlier date is refused.
+- **One email per active user**, sent by the worker every 5 minutes until all are out. It is a service notice, so it ignores marketing choices. The site shows the change until it starts. Users who sign up later get no email.
+- **The start only moves later.** No notice is sent less than 14 full days before the start: if emails are still waiting by then, the start moves first, and the admin page shows it. Nothing starts while an email waits, or when no email was accepted at all.
+- **It starts by itself.** The fee is looked up by date (`collection_rule`), so no job has to run that day. The day the donor **started** the payment counts: started before the change and paid after it, the old fee applies.
+- **Cancelling** works until the start. Users who were told get a second email.
+
+An announced fee is the percentage or the rail's minimum fee, whichever is higher, **rounded up** to the dalasi. It keeps the minimum it was announced with, so a later change of those settings needs a new announcement. To bring only the rounding and the minimum to a rail, announce the percentage it already has. Until a rail's first change starts, its fee rounds down and has no minimum.
+
+| Donation | Mobile money 2%: before, after | Card: 6% before, 7% after |
+|---|---|---|
+| D10 | D0, D1 | D0, D2 |
+| D25 | D0, D1 | D1, D3 |
+| D125 | D2, D3 | D7, D9 |
+| D1,000 | D20, D20 | D60, D70 |
 
 ### Whole dalasi, always
 
@@ -45,13 +66,14 @@ Kambeng deals in whole dalasi. Nothing in the system stores, sends or displays b
 |---|---|---|
 | Amounts entering the API (donations, recurring plans, withdrawals, campaign and goal targets) | rejected if fractional (422) | the person typing it should hear about it, not discover a silent rounding later |
 | Credits, payouts, balances (`floor_dalasi`) | **down** | a balance is never larger than the money behind it |
-| Collection fees (`floor_dalasi`) | **down** | nobody is charged for bututs they can't see |
+| Collection fees until the rail's first announced change (`floor_dalasi`), and past donations without a stored fee | **down** | the fee users know until they are told otherwise |
+| Collection fees from that change on (`ceil_dalasi`) | **up** | recording less than we are billed would leave the wallet short |
 | A percentage fee on payouts (`ceil_dalasi`; none today) | **up** | recording less than we are billed would leave the wallet short |
 | Payout remainder (`split_whole_dalasi`) | carried forward | a sub-dalasi remainder stays in the balance for the next withdrawal — never dropped |
 
 Because gross amounts arrive whole and every fee is whole, `gross == net + fees` holds exactly in whole dalasi. All arithmetic runs on integer bututs internally (`0.1 + 0.2` is not `0.3`).
 
-**What flooring collection fees costs.** HPG's real cut on a donation is a percentage, so it can exceed the whole dalasi we record — usually by less than a dalasi per donation (2% of D125 is D2.50; we record D2). The campaign is credited that difference, which means `campaign.amount_raised` can run marginally ahead of the HPG wallet. That gap is the platform's to absorb out of its D10 commissions, and `build_campaign_amount_reconciliation` is what measures it. It is bounded per transaction, not per dalasi, so it matters most on many small donations — which is part of why there's a minimum.
+**While collection fees round down**, the gateway's cut can be more than the whole dalasi we record, so `campaign.amount_raised` can run marginally ahead of the HPG wallet. That gap is the platform's to absorb, and `build_campaign_amount_reconciliation` measures it. Once a rail's announced change has started, its fee covers the cut and new donations no longer add to the gap.
 
 ### Minimum donation
 
@@ -112,7 +134,7 @@ Step by step:
 
 - **Idempotent**: re-delivering the same terminal status is a no-op.
 - **Conflict-safe**: a donation already finalized as `SUCCEEDED` cannot flip to `FAILED` (raises `DonationTransitionConflictError`) — no source can overwrite another.
-- On success it computes the HPG collection fee **at the rate for that donation's rail** (2% mobile money, 6% card), stores it on the donation (`collection_fee`) and `hexai_fee`/`net_amount` on the ledger row, and **credits `campaign.amount_raised` with the NET amount** — D980 of a D1,000 Wave gift, D940 of the same gift by card, both whole dalasi. Goal progress (`goal.amount_raised`) gets the same net credit, and a `TARGET`-mode campaign auto-`CLOSED`s when it reaches its target.
+- On success it computes the HPG collection fee **at the fee of that donation's rail on the day it was started** (2% mobile money and 6% card until an announced change), stores it on the donation (`collection_fee`) and `hexai_fee`/`net_amount` on the ledger row, and **credits `campaign.amount_raised` with the NET amount** — D980 of a D1,000 Wave gift, D940 of the same gift by card, both whole dalasi. Goal progress (`goal.amount_raised`) gets the same net credit, and a `TARGET`-mode campaign auto-`CLOSED`s when it reaches its target.
 - Ledger row is flipped to `SUCCEEDED`/`FAILED` with reconciliation metadata (source, reason, admin, timestamp).
 
 > **Key invariant:** `campaign.amount_raised` is always **net of collection fees** — it represents money that actually exists in the platform's HPG wallet, which is what makes the withdrawal balance math in §6 sound.

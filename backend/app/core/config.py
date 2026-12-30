@@ -61,6 +61,13 @@ class Settings(BaseSettings):
     # money (Wave, APS) and 6% on cards. The rail decides the rate (see app/services/fees.py).
     HEXAI_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_COLLECTION_FEE_PERCENT", "0.02"))
     HEXAI_CARD_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_CARD_COLLECTION_FEE_PERCENT", "0.06"))
+    # Minimum fee on a donation, by rail: an amount plus a share of the gift.
+    # Used from the first announced fee change of that rail; a later change of
+    # these settings needs a new announcement (see app/services/fee_changes.py).
+    HEXAI_MINIMUM_COLLECTION_FEE_GMD: float = float(os.getenv("HEXAI_MINIMUM_COLLECTION_FEE_GMD", "1"))
+    HEXAI_MINIMUM_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_MINIMUM_COLLECTION_FEE_PERCENT", "0"))
+    HEXAI_CARD_MINIMUM_COLLECTION_FEE_GMD: float = float(os.getenv("HEXAI_CARD_MINIMUM_COLLECTION_FEE_GMD", "1"))
+    HEXAI_CARD_MINIMUM_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_CARD_MINIMUM_COLLECTION_FEE_PERCENT", "0.05"))
     # The gateway does not bill payouts, so both are 0: no gateway fee is taken
     # from a withdrawal. The minimum applies even when the percentage is 0.
     HEXAI_WITHDRAWAL_FEE_PERCENT: float = float(os.getenv("HEXAI_WITHDRAWAL_FEE_PERCENT", "0"))

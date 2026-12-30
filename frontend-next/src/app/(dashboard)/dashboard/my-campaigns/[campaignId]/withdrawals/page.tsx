@@ -6,7 +6,8 @@ import { useParams } from "next/navigation";
 import { motion } from "framer-motion";
 
 import { useAppFeedback } from "@/components/ui";
-import { useCampaignWithdrawalSummary, useSessionProfile, useWithdrawCampaignFunds } from "@/hooks/use-frontend-data";
+import { useCampaignWithdrawalSummary, useFees, useSessionProfile, useWithdrawCampaignFunds } from "@/hooks/use-frontend-data";
+import { FeeChangeNotice } from "@/components/fees/fee-change-notice";
 import { WithdrawalRequestsPanel } from "@/components/campaigns/withdrawal-requests";
 
 const BLUE = "#14784a";
@@ -68,6 +69,7 @@ export default function CampaignWithdrawalsPage() {
     Number.isNaN(campaignId) ? undefined : campaignId,
     true,
   );
+  const { data: fees } = useFees();
   const [grossAmount, setGrossAmount] = useState("");
 
   const kycApproved = me?.kyc_status === "APPROVED";
@@ -216,8 +218,17 @@ export default function CampaignWithdrawalsPage() {
               </div>
             </motion.div>
 
+            <FeeChangeNotice />
+
             <motion.div {...fadeUp(0.1)} style={{ background: "#ffffff", border: "1px solid rgba(21,32,26,0.07)", borderRadius: 16, padding: 24, maxWidth: isDesktop ? 560 : undefined }}>
-              <div style={{ fontSize: 15, fontWeight: 800, color: "#15201a", marginBottom: 16 }}>Request Withdrawal</div>
+              <div style={{ fontSize: 15, fontWeight: 800, color: "#15201a", marginBottom: fees ? 6 : 16 }}>Request Withdrawal</div>
+              {fees && (
+                <div style={{ fontSize: 12, color: "#56625b", lineHeight: 1.6, marginBottom: 16 }}>
+                  <div>Card donations: {fees.card.fee}.</div>
+                  <div>Mobile money donations: {fees.mobile_money.fee}.</div>
+                  <div>Each withdrawal: {fees.withdrawal_fee_gmd} GMD.</div>
+                </div>
+              )}
 
               <div style={{ display: "grid", gap: 14 }}>
                 <div>

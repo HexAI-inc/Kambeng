@@ -931,3 +931,47 @@ export type AdminSearchResponse = {
   total_pages: number;
   items: AdminSearchResultItem[];
 };
+
+export type FeeRail = "card" | "mobile_money";
+
+/** A rail's fee before and after a change. old_fee and new_fee are ready to show. */
+export type FeeComparison = {
+  rail: FeeRail;
+  old_percent: number;
+  new_percent: number;
+  old_fee: string;
+  new_fee: string;
+  /** What a campaign gets from a donation, before and after. */
+  examples: { donation: number; before: number; after: number }[];
+};
+
+export type UpcomingFeeChange = FeeComparison & {
+  /** "2027-01-16": the new fee counts from 00:00 in The Gambia. */
+  starts_on: string;
+};
+
+export type FeesResponse = {
+  card: { percent: number; fee: string };
+  mobile_money: { percent: number; fee: string };
+  withdrawal_fee_gmd: number;
+  upcoming: UpcomingFeeChange[];
+};
+
+export type FeeNoticeCounts = { sent: number; refused: number; unclear: number; waiting: number };
+
+export type FeeChange = UpcomingFeeChange & {
+  id: number;
+  planned_start: string;
+  status: "SENDING_EMAILS" | "ANNOUNCED" | "STARTED" | "CANCELLED";
+  created_at: string;
+  created_by: string | null;
+  announcement: FeeNoticeCounts;
+  cancellation: FeeNoticeCounts;
+  problems: { email: string | null; problem: string }[];
+};
+
+export type FeeChangeList = {
+  first_allowed_start: string;
+  active_users: number;
+  items: FeeChange[];
+};

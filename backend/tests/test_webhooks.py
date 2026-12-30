@@ -45,12 +45,13 @@ class _FakeResult:
 
 class FakeDB:
     def __init__(self, donation, campaign):
-        # donation lookup, ledger lookup (none), campaign lookup, then the
+        # donation lookup, ledger lookup (none), announced fee change (none),
+        # campaign lookup, then the
         # promotions engine's donor_fee_free_day and matched_donation
         # lookups (empty — no promotions configured), and (since this test's
         # donation pushes the campaign past its target) the completion
         # rebate's milestone_completion_rebate lookup (also empty).
-        self._queue = [donation, None, campaign, [], [], []]
+        self._queue = [donation, None, None, campaign, [], [], []]
         self.commits = 0
 
     async def execute(self, _query):

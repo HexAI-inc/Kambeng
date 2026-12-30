@@ -3,6 +3,7 @@ from pathlib import Path
 
 import resend
 from jinja2 import Environment, FileSystemLoader, TemplateNotFound, select_autoescape
+from resend.exceptions import ResendError
 
 from app.core.config import settings
 
@@ -66,6 +67,41 @@ def send_email(to_email: str, subject: str, html_content: str) -> bool:
     except Exception as e:
         logger.error(f"Failed to send email to {to_email}: {str(e)}")
         return False
+
+
+def deliver_notice(to_email: str, subject: str, html_content: str, key: str) -> tuple[str, str | None]:
+    """Send an email that must arrive once, and say what happened to it:
+
+    sent     — accepted by the mail service
+    refused  — this address was not accepted; trying again won't help
+    failed   — certainly not sent (quota, rate limit, account); try again later
+    unclear  — no usable answer, so it may have been sent
+
+    The mail service remembers `key` for 24 hours. Repeating a call with the
+    same key in that time never sends a second email.
+    """
+    if not settings.RESEND_API_KEY or settings.ENVIRONMENT == "test":
+        logger.warning(f"MOCK EMAIL to {to_email}: {subject}")
+        return "sent", None
+
+    params = {"from": settings.RESEND_FROM_EMAIL, "to": to_email, "subject": subject, "html": html_content}
+    try:
+        resend.Emails.send(params, {"idempotency_key": key})
+        return "sent", None
+    except ResendError as exc:
+        code, message = int(exc.code), str(exc.message).strip()
+        if exc.error_type == "invalid_idempotent_request":
+            return "sent", None  # the first call with this key went through
+        if code >= 500 or exc.error_type == "concurrent_idempotent_requests":
+            return "unclear", message
+        # Our own account or sender address can fail with the same codes as a
+        # bad recipient. That is not the user's address being refused.
+        ours = any(word in message.lower() for word in ("api key", "`from`"))
+        if code in (400, 422) and not ours:
+            return "refused", message
+        return "failed", message
+    except Exception as exc:
+        return "unclear", str(exc)
 
 
 def render_password_reset_email(full_name: str, reset_link: str) -> str:
@@ -355,3 +391,13 @@ def render_withdrawal_failed_email(
         reference=reference,
         dashboard_link=dashboard_link,
     )
+
+
+def render_fee_change_notice_email(rail: str, start: str, old_fee: str, new_fee: str, examples: list[dict]) -> str:
+    return render_template(
+        "fee_change_notice.html", rail=rail, start=start, old_fee=old_fee, new_fee=new_fee, examples=examples
+    )
+
+
+def render_fee_change_cancelled_email(rail: str, start: str, old_fee: str) -> str:
+    return render_template("fee_change_cancelled.html", rail=rail, start=start, old_fee=old_fee)

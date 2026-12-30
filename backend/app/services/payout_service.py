@@ -11,7 +11,7 @@ status, or no record of it well after we asked.
 
 import logging
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -235,6 +235,13 @@ async def _claim_unanswered(db: AsyncSession, payout: Payout, absent_after: time
         .execution_options(synchronize_session=False)
     )
     return result.rowcount == 1
+
+
+async def lock_commissions(db: AsyncSession) -> None:
+    """Hold back other commission withdrawals until this transaction ends. They
+    are worked out from many rows, so there is no single row to lock."""
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("commission-withdrawals"))))
 
 
 async def find_unanswered_payout(

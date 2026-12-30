@@ -14,6 +14,7 @@ from sqlalchemy.future import select
 
 from app.api.routes.auth import get_admin_user, get_current_user
 from app.main import app as fastapi_app
+from app.models.audit_log import AdminAuditLog
 from app.models.campaign import Campaign, CampaignMode
 from app.models.ledger import TransactionLedger, TransactionStatus
 from app.models.payout import Payout
@@ -238,3 +239,110 @@ async def test_new_withdrawal_of_the_same_amount_is_a_separate_payout(gateway, w
 
     assert first.json()["client_reference"] != second.json()["client_reference"]
     assert len(gateway.payouts) == 2
+
+
+# --- Commission withdrawals: the same rules ------------------------------------
+
+
+@pytest_asyncio.fixture
+async def commissions(db_session, campaign, monkeypatch):
+    """1,000 GMD of commissions; the campaign's owner is also the admin."""
+    monkeypatch.setattr("app.core.config.settings.ADMIN_COMMISSION_WAVE_NUMBER", "")
+    db_session.add(Payout(
+        campaign_id=campaign.id, client_reference="PAYOUT-EARNED", gross_amount=0, net_amount=0, platform_commission=1000, status="SUCCEEDED",
+    ))
+    await db_session.commit()
+
+
+@pytest.fixture
+def withdraw_commissions(async_client, commissions):
+    async def _withdraw(amount=1000):
+        return await async_client.post("/api/admin/commissions/withdraw", json={"amount": amount})
+
+    return _withdraw
+
+
+@pytest.fixture
+def commissions_left(async_client, commissions):
+    async def _left():
+        return (await async_client.get("/api/admin/commissions")).json()["available_commissions"]
+
+    return _left
+
+
+async def _commission_payouts(db_session) -> list[Payout]:
+    return [p for p in await _payouts(db_session) if p.campaign_id is None]
+
+
+async def test_commission_withdrawal_is_sent_with_its_reference_as_the_key(gateway, withdraw_commissions, commissions_left, db_session):
+    response = await withdraw_commissions(400)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "PENDING" and "initiated to +2207000999" in response.json()["message"]
+    [payout] = await _commission_payouts(db_session)
+    assert (payout.gateway_transaction_id, payout.gross_amount, payout.net_amount) == ("tx-1", 400, 392)
+    assert gateway.sent == [{"key": payout.client_reference, "reference": payout.client_reference, "amount": "392.00"}]
+    audit = (await db_session.execute(
+        select(AdminAuditLog).where(AdminAuditLog.action_type == "COMMISSION_WITHDRAWAL_INITIATED")
+    )).scalars().one()
+    assert (audit.target_entity_id, audit.new_value) == (payout.id, payout.client_reference)
+    assert await commissions_left() == 600
+
+    too_much = await withdraw_commissions(601)
+    assert (too_much.status_code, too_much.json()["detail"]) == (400, "Insufficient available commissions. Available: 600 GMD")
+    assert len(gateway.sent) == 1
+
+
+@pytest.mark.parametrize("fault", ["lost_reply", 408, 409, 500, 502])
+async def test_commission_withdrawal_without_a_clear_answer_stays_pending(
+    gateway, withdraw_commissions, commissions_left, async_client, db_session, fault,
+):
+    gateway.send_fault = fault
+    response = await withdraw_commissions()
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "PENDING"
+    assert "hasn't confirmed" in response.json()["message"]
+    assert await commissions_left() == 0
+
+    assert (await _webhook(async_client, response.json()["withdrawal_id"], "SUCCEEDED")).status_code == 200
+    assert [p.status for p in await _commission_payouts(db_session)] == ["SUCCEEDED"]
+    assert await commissions_left() == 0
+
+
+async def test_asking_again_continues_the_same_commission_withdrawal(gateway, withdraw_commissions, db_session):
+    gateway.send_fault = "lost_request"
+    first = (await withdraw_commissions()).json()["withdrawal_id"]
+    gateway.send_fault = None
+
+    assert (await withdraw_commissions()).json()["withdrawal_id"] == first  # too soon to send again
+    assert len(gateway.sent) == 1
+    await db_session.execute(
+        update(Payout).where(Payout.campaign_id.is_(None)).values(gateway_requested_at=datetime.now(UTC) - timedelta(minutes=11))
+    )
+    await db_session.commit()
+    again = (await withdraw_commissions()).json()
+    assert again["withdrawal_id"] == first and "initiated" in again["message"]
+    assert [s["key"] for s in gateway.sent] == [first, first]
+    assert len(gateway.payouts) == len(await _commission_payouts(db_session)) == 1
+
+
+async def test_commission_withdrawal_the_gateway_never_got_is_released(gateway, withdraw_commissions, commissions_left, run_scheduled_check, db_session):
+    gateway.send_fault = "lost_request"
+    await withdraw_commissions()
+    await _age(db_session, minutes=61)
+    assert await run_scheduled_check() == 1
+    assert await commissions_left() == 1000
+
+
+async def test_refused_commission_withdrawal_gives_the_amount_back(gateway, withdraw_commissions, commissions_left, db_session):
+    gateway.send_fault = 400
+    response = await withdraw_commissions()
+
+    assert (response.status_code, response.json()["detail"]) == (400, "HexAI payout failed: Test fault")
+    assert [p.status for p in await _commission_payouts(db_session)] == ["FAILED"]
+    assert await commissions_left() == 1000
+
+    gateway.send_fault = None
+    assert (await withdraw_commissions()).status_code == 200
+    assert gateway.sent[0]["key"] != gateway.sent[1]["key"]

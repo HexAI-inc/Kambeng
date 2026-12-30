@@ -26,8 +26,9 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.future import select
 
+import app.api.routes.admin as admin_router
 import app.api.routes.payments as payments_router
-from app.api.routes.auth import get_current_user
+from app.api.routes.auth import get_admin_user, get_current_user
 from app.db.database import get_db
 from app.main import app as fastapi_app
 from app.models.campaign import Campaign, CampaignMode
@@ -208,3 +209,81 @@ async def test_webhook_during_a_status_check_is_not_overwritten(pg_client, pg_se
 
     assert applied is False
     assert [p.status for p in await _payouts(pg_sessions)] == ["SUCCEEDED"]
+
+
+# --- Commission withdrawals ----------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def commissions(pg_sessions, campaign, gateway, monkeypatch):
+    """1,000 GMD of commissions, asked for by two admins with their own Wave numbers."""
+    async with pg_sessions() as session:
+        admins = [
+            User(full_name=f"Admin {n}", email=f"admin{n}@example.com", wave_number=f"+220700000{n}", password_hash="x", role="ADMIN")
+            for n in range(2)
+        ]
+        session.add_all([*admins, Payout(
+            campaign_id=campaign.id, client_reference="PAYOUT-EARNED", gross_amount=0, net_amount=0, platform_commission=1000, status="SUCCEEDED",
+        )])
+        await session.commit()
+
+    turns = iter(range(1000))
+
+    async def _admin():
+        return admins[next(turns) % 2]
+
+    fastapi_app.dependency_overrides[get_admin_user] = _admin
+
+    # As above: hold the gap between the check and the save open.
+    summary = admin_router._commission_summary
+
+    async def slow_summary(db):
+        result = await summary(db)
+        await asyncio.sleep(0.2)
+        return result
+
+    monkeypatch.setattr(admin_router, "_commission_summary", slow_summary)
+    monkeypatch.setattr(admin_router.settings, "ADMIN_COMMISSION_WAVE_NUMBER", "")
+    monkeypatch.setattr(admin_router.hexai_service, "initiate_payout", payments_router.hexai_service.initiate_payout)
+    return admins
+
+
+async def _commission_payouts(pg_sessions) -> list[Payout]:
+    return [p for p in await _payouts(pg_sessions) if p.campaign_id is None]
+
+
+async def _withdraw_commissions(pg_client, *amounts):
+    return await asyncio.gather(*(pg_client.post("/api/admin/commissions/withdraw", json={"amount": a}) for a in amounts))
+
+
+async def test_all_commissions_requested_at_once_are_paid_once(pg_client, pg_sessions, commissions, gateway):
+    responses = await _withdraw_commissions(pg_client, *[1000] * 6)
+
+    assert len(gateway) == 1
+    assert [p.gross_amount for p in await _commission_payouts(pg_sessions)] == [1000.0]
+    # The admin whose request went first may see it again; the other is refused.
+    assert {r.status_code for r in responses} == {200, 400}
+    assert len({r.json()["withdrawal_id"] for r in responses if r.status_code == 200}) == 1
+
+
+async def test_different_commission_amounts_at_once_stay_within_what_is_there(pg_client, pg_sessions, commissions, gateway):
+    responses = await _withdraw_commissions(pg_client, 600, 700, 800, 300)
+
+    paid = [p.gross_amount for p in await _commission_payouts(pg_sessions)]
+    assert sum(paid) <= 1000 and len(paid) == len(gateway) == [r.status_code for r in responses].count(200) >= 1
+
+
+async def test_commission_withdrawal_is_saved_before_the_gateway_is_called(pg_client, pg_sessions, commissions, monkeypatch):
+    seen = []
+
+    async def initiate_payout(requested_amount, recipient_mobile, payout_reference, recipient_name):
+        seen.extend(p.client_reference for p in await _commission_payouts(pg_sessions) if p.status == "PENDING")
+        assert payout_reference in seen
+        raise httpx.ReadTimeout("no reply")
+
+    monkeypatch.setattr(admin_router.hexai_service, "initiate_payout", initiate_payout)
+    [response] = await _withdraw_commissions(pg_client, 1000)
+
+    assert (response.status_code, response.json()["status"]) == (200, "PENDING")
+    assert len(seen) == 1
+    assert (await pg_client.get("/api/admin/commissions")).json()["available_commissions"] == 0

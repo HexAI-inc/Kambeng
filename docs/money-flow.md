@@ -199,7 +199,7 @@ pending    = Σ platform_commission over PENDING  admin payouts    (campaign_id 
 available  = earned − withdrawn − pending
 ```
 
-**Withdrawal** (`POST /admin/commissions/withdraw`): validates against `available`, sends via HPG (minus the 2% payout fee, floored to a whole dalasi like every payout — the remainder stays in `available_commissions`) to `ADMIN_COMMISSION_WAVE_NUMBER`, records a `Payout` with `campaign_id=NULL` and reference `ADMIN-COMM-…`, audit-logs `COMMISSION_WITHDRAWAL_INITIATED`, and resolves through the same payout paths as Flow 4 (the `ADMIN-COMM-` prefix is in the webhook's payout matcher).
+**Withdrawal** (`POST /admin/commissions/withdraw`): validates against `available`, one request at a time, saves a `Payout` with `campaign_id=NULL` and reference `ADMIN-COMM-…`, audit-logs `COMMISSION_WITHDRAWAL_INITIATED`, and then sends via HPG (minus the 2% payout fee, floored to a whole dalasi like every payout — the remainder stays in `available_commissions`) to `ADMIN_COMMISSION_WAVE_NUMBER`. It is sent, retried and resolved like the payouts in Flow 4 (the `ADMIN-COMM-` prefix is in the webhook's payout matcher).
 
 ## 9. The three books
 
@@ -219,9 +219,8 @@ Supporting records: `admin_audit_logs` (manual approvals/overrides/commission wi
 
 Ordered by risk:
 
-1. **Commission double-spend window.** `available_commissions` subtracts pending admin withdrawals, but two concurrent requests can both pass validation before either row commits (no lock around read-then-write).
-2. **Unpaid recurring links accumulate as PENDING donations** with PENDING ledger rows, indistinguishable at a glance from payment failures. Consider expiring them after N days.
-3. **Fee assumptions are config, not contract.** The 2% and 6% figures mirror what HPG currently charges. If HPG changes a rate and the env vars don't move in lockstep, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
+1. **Unpaid recurring links accumulate as PENDING donations** with PENDING ledger rows, indistinguishable at a glance from payment failures. Consider expiring them after N days.
+2. **Fee assumptions are config, not contract.** The 2% and 6% figures mirror what HPG currently charges. If HPG changes a rate and the env vars don't move in lockstep, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
 
 **Fixed 2026-07-12** (kept here for history):
 

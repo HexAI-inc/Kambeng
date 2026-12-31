@@ -48,7 +48,9 @@ jobs:
       - name: Audit backend dependencies
         run: |
           pip install pip-audit
-          pip-audit -r requirements.txt
+          # CVE-2026-137940: a crash in Pillow's ImageMath, which nothing here
+          # uses. No fixed Pillow exists yet; remove this when one does (#12).
+          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   frontend-checks:
     name: Frontend audit and build

@@ -196,7 +196,6 @@ export default function PublicHomePage() {
                   <span style={{ width: 1, height: 14, background: "rgba(21,32,26,0.1)", flexShrink: 0 }} />
                   {[
                     { label: "Wave", color: BLUE, bg: `${BLUE}14`, border: `${BLUE}40` },
-                    { label: "APS", color: ORANGE_INK, bg: "#fdf0e7", border: "rgba(232,101,15,0.3)" },
                     { label: "Visa / MC", color: "#4f46e5", bg: "#e8e8fd", border: "rgba(99,102,241,0.35)" },
                   ].map(({ label, color, bg, border }) => (
                     <span key={label} style={{ fontSize: 10, fontWeight: 700, padding: "2px 9px", borderRadius: 6, color, background: bg, border: `1px solid ${border}`, letterSpacing: "0.05em" }}>{label}</span>
@@ -215,7 +214,7 @@ export default function PublicHomePage() {
               </motion.p>
 
               <motion.p {...fadeUp(0.18)} style={{ fontSize: "clamp(14px, 1.6vw, 16px)", color: "#56625b", lineHeight: 1.78, maxWidth: 460, margin: "0 0 30px" }}>
-                Launch a campaign, collect donations via Wave, APS Mobile Money, or card — and prove every dalasi was well spent with photos and receipts your donors can see.
+                Launch a campaign, collect donations via Wave or card — and prove every dalasi was well spent with photos and receipts your donors can see.
               </motion.p>
 
               {/* CTAs */}
@@ -358,7 +357,7 @@ export default function PublicHomePage() {
               },
               {
                 n: "03", title: "Share & Collect", color: ORANGE_INK,
-                desc: "Share your campaign link or QR code. Donors pay with Wave, APS, or card — instantly.",
+                desc: "Share your campaign link or QR code. Donors pay with Wave or card — instantly.",
                 icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="18" cy="5" r="3" stroke={ORANGE} strokeWidth="1.8"/><circle cx="6" cy="12" r="3" stroke={ORANGE} strokeWidth="1.8"/><circle cx="18" cy="19" r="3" stroke={ORANGE} strokeWidth="1.8"/><path d="M8.6 10.6l6.8-4.2M8.6 13.4l6.8 4.2" stroke={ORANGE} strokeWidth="1.6" strokeLinecap="round"/></svg>,
               },
               {
@@ -425,9 +424,9 @@ export default function PublicHomePage() {
               {
                 icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 10h18M7 15h2M11 15h4" stroke={ORANGE} strokeWidth="1.8" strokeLinecap="round"/><rect x="2" y="6" width="20" height="13" rx="3" stroke={ORANGE} strokeWidth="1.8"/></svg>,
                 accent: ORANGE_INK, glow: "rgba(232,101,15,0.08)", border: "rgba(232,101,15,0.22)",
-                badge: "3 Ways to Pay", title: "Wave · APS · Visa/Mastercard",
-                desc: "Donate instantly with Wave, APS Mobile Money, or a Visa/Mastercard via secure card checkout. No app required, no waiting.",
-                stat: "3", statLabel: "payment rails",
+                badge: "2 Ways to Pay", title: "Wave · Visa/Mastercard",
+                desc: "Donate instantly with Wave, or a Visa/Mastercard via secure card checkout. No app required, no waiting.",
+                stat: "2", statLabel: "payment rails",
               },
               {
                 icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6L12 2Z" stroke="#b9500b" strokeWidth="1.7" strokeLinejoin="round"/></svg>,
@@ -492,12 +491,6 @@ export default function PublicHomePage() {
                 desc: "Scan the QR code or enter your number to pay via Wave. Funds land directly in the campaigner's Wave wallet — no intermediary, no delay.",
                 color: BLUE, glow: `${BLUE}1a`, border: `${BLUE}35`,
                 icon: <svg width="30" height="30" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="8" height="8" rx="1.5" stroke={BLUE} strokeWidth="1.8"/><rect x="3" y="13" width="8" height="8" rx="1.5" stroke={BLUE} strokeWidth="1.8"/><rect x="13" y="3" width="8" height="8" rx="1.5" stroke={BLUE} strokeWidth="1.8"/><rect x="5" y="5" width="4" height="4" rx="0.5" fill={BLUE}/><rect x="5" y="15" width="4" height="4" rx="0.5" fill={BLUE}/><rect x="15" y="5" width="4" height="4" rx="0.5" fill={BLUE}/><path d="M13 13h2v2h-2zM17 13h4M13 17h4M17 17v4" stroke={BLUE} strokeWidth="1.8" strokeLinecap="round"/></svg>,
-              },
-              {
-                label: "APS Mobile Money", tagline: "Pay with APS / Afrimoney",
-                desc: "Pay with your APS or Afrimoney balance directly from your phone. No card needed — just your mobile number.",
-                color: ORANGE_INK, glow: "rgba(232,101,15,0.08)", border: "rgba(232,101,15,0.3)",
-                icon: <svg width="30" height="30" viewBox="0 0 24 24" fill="none"><rect x="5" y="2" width="14" height="20" rx="3" stroke={ORANGE} strokeWidth="1.8"/><path d="M9 18h6" stroke={ORANGE} strokeWidth="1.8" strokeLinecap="round"/><path d="M8 8h8M8 11h5" stroke={ORANGE} strokeWidth="1.6" strokeLinecap="round"/></svg>,
               },
               {
                 label: "Visa & Mastercard", tagline: "Secure card checkout",
@@ -640,7 +633,7 @@ export default function PublicHomePage() {
                 Your First Donation<br />Takes Less Than 2 Minutes
               </h2>
               <p style={{ color: "rgba(255,255,255,0.8)", fontSize: 16, margin: "0 0 40px", lineHeight: 1.78, maxWidth: 480, marginLeft: "auto", marginRight: "auto" }}>
-                Browse a verified campaign, choose Wave, APS, or card, and see exactly where your money goes. No account. No app download. No hassle.
+                Browse a verified campaign, choose Wave or card, and see exactly where your money goes. No account. No app download. No hassle.
               </p>
               <div className="cta-buttons" style={{ display: "flex", gap: 14, flexWrap: "wrap" as const, justifyContent: "center" }}>
                 <Link href="/campaigns" className="cta-btn-link">
@@ -662,7 +655,7 @@ export default function PublicHomePage() {
       <style>{`
         @keyframes shimmer { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
         .trust-grid { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
-        .pay-grid { grid-template-columns: repeat(3, 1fr); }
+        .pay-grid { grid-template-columns: repeat(2, 1fr); max-width: 880px; margin: 0 auto; }
         .steps-grid { grid-template-columns: repeat(4, 1fr); }
         .campaigns-grid { grid-template-columns: repeat(3, 1fr); }
         @media (max-width: 1024px) {

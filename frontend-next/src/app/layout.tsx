@@ -20,12 +20,12 @@ const body = DM_Sans({
 export const metadata: Metadata = {
   title: "Kambeng — Gambia's Transparent Crowdfunding Platform",
   description:
-    "Donate to verified Gambian campaigns in seconds — with Wave, APS Mobile Money, or your card. Every campaigner ID-verified. Every dalasi tracked with receipts.",
+    "Donate to verified Gambian campaigns in seconds — with Wave or your card. Every campaigner ID-verified. Every dalasi tracked with receipts.",
   metadataBase: new URL("https://kambeng.hexai.gm"),
   openGraph: {
     title: "Kambeng — Real Causes. Real Proof. Real Gambians.",
     description:
-      "Gambia's most transparent way to give. Fund schools, health projects, and community causes with Wave, APS, or Visa/Mastercard.",
+      "Gambia's most transparent way to give. Fund schools, health projects, and community causes with Wave or Visa/Mastercard.",
     url: "https://kambeng.hexai.gm",
     siteName: "Kambeng",
     images: [{ url: "/og-banner.png", width: 1200, height: 630, alt: "Kambeng" }],
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Kambeng — Gambia's Transparent Crowdfunding Platform",
-    description: "Donate to verified Gambian campaigns with Wave, APS Mobile Money, or your card.",
+    description: "Donate to verified Gambian campaigns with Wave or your card.",
     images: ["/og-banner.png"],
   },
   icons: {

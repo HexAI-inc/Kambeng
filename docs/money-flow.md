@@ -23,7 +23,7 @@ All fees are configured in [backend/app/core/config.py](../backend/app/core/conf
 
 | Setting | Default | Applied |
 |---|---|---|
-| `HEXAI_COLLECTION_FEE_PERCENT` | 2% | Deducted by HPG from every successful **mobile-money donation** (Wave, APS) before it lands in the platform wallet |
+| `HEXAI_COLLECTION_FEE_PERCENT` | 2% | Deducted by HPG from every successful **mobile-money donation** (Wave; past APS donations paid the same) before it lands in the platform wallet |
 | `HEXAI_CARD_COLLECTION_FEE_PERCENT` | 6% | The same, for **card donations**, which run over Waychit |
 | `HEXAI_MINIMUM_COLLECTION_FEE_GMD`, `HEXAI_MINIMUM_COLLECTION_FEE_PERCENT` | D1, 0 | Minimum fee on a mobile-money donation: an amount plus a share of the gift. Counts from the first announced change of that rail |
 | `HEXAI_CARD_MINIMUM_COLLECTION_FEE_GMD`, `HEXAI_CARD_MINIMUM_COLLECTION_FEE_PERCENT` | D1, 5% | The same, for card donations |

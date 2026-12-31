@@ -1,7 +1,7 @@
 """What each rail charges, and what Kambeng charges on top.
 
 **Collections (money in).** The gateway takes all of its fees here, once. The
-rate depends on the rail: mobile money (Wave, APS) costs 2%, and card payments
+rate depends on the rail: mobile money (Wave) costs 2%, and card payments
 run over Waychit and cost 6%, both rounded down to the dalasi.
 
 **Payouts (money out).** The gateway does not charge for a payout, so

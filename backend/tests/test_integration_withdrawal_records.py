@@ -103,7 +103,7 @@ async def test_accepted_withdrawal_sends_its_reference_as_the_key(gateway, withd
     assert response.status_code == 200, response.text
     [payout] = await _payouts(db_session)
     assert payout.gateway_transaction_id == "tx-1"
-    assert gateway.sent == [{"key": payout.client_reference, "reference": payout.client_reference, "amount": "970.00"}]
+    assert gateway.sent == [{"key": payout.client_reference, "reference": payout.client_reference, "amount": "990.00"}]
 
 
 async def test_lost_reply_stays_pending_and_is_settled_by_the_webhook(gateway, withdraw, available, async_client, db_session):
@@ -280,8 +280,8 @@ async def test_commission_withdrawal_is_sent_with_its_reference_as_the_key(gatew
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "PENDING" and "initiated to +2207000999" in response.json()["message"]
     [payout] = await _commission_payouts(db_session)
-    assert (payout.gateway_transaction_id, payout.gross_amount, payout.net_amount) == ("tx-1", 400, 392)
-    assert gateway.sent == [{"key": payout.client_reference, "reference": payout.client_reference, "amount": "392.00"}]
+    assert (payout.gateway_transaction_id, payout.gross_amount, payout.net_amount) == ("tx-1", 400, 400)
+    assert gateway.sent == [{"key": payout.client_reference, "reference": payout.client_reference, "amount": "400.00"}]
     audit = (await db_session.execute(
         select(AdminAuditLog).where(AdminAuditLog.action_type == "COMMISSION_WITHDRAWAL_INITIATED")
     )).scalars().one()

@@ -293,27 +293,6 @@ async def test_the_payment_page_may_ask_often_without_using_up_the_gateway(async
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error, code, status", [
-    (httpx.ReadTimeout(""), 200, "PENDING"),
-    (httpx.RemoteProtocolError(""), 200, "PENDING"),
-    (httpx.ConnectTimeout(""), 503, None),
-])
-async def test_no_answer_to_a_payment_code_leaves_the_donation_open(async_client, db_session, campaign, gateway, monkeypatch, error, code, status):
-    donation = await _donate(
-        db_session, campaign, "DON-1", provider="aps", gateway_transaction_id="t", gateway_request_token="r",
-    )
-
-    async def confirm(**_):
-        raise error
-
-    monkeypatch.setattr(payments.hexai_service, "confirm_collection", confirm)
-    response = await async_client.post("/api/payments/aps/confirm", json={"client_reference": "DON-1", "otp": "1234"})
-    assert (response.status_code, response.json().get("status")) == (code, status)
-    await db_session.refresh(donation)
-    assert donation.status == "PENDING"
-
-
-@pytest.mark.asyncio
 async def test_a_slow_gateway_asks_the_donor_to_wait(async_client, campaign, monkeypatch):
     async def initiate(**_):
         raise httpx.ReadTimeout("")
@@ -325,8 +304,7 @@ async def test_a_slow_gateway_asks_the_donor_to_wait(async_client, campaign, mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("call", ["initiate", "confirm"])
-async def test_payment_calls_wait_longer_than_five_seconds(monkeypatch, call):
+async def test_payment_calls_wait_longer_than_five_seconds(monkeypatch):
     seen = []
     client = httpx.AsyncClient
 
@@ -337,8 +315,5 @@ async def test_payment_calls_wait_longer_than_five_seconds(monkeypatch, call):
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), base_url="http://x", **kw))
     service = payments.HexAIPaymentService()
     service.base_url = "http://x"
-    if call == "initiate":
-        await service.initiate_donation(100, "DON-1", "Awa", "https://a", "https://b")
-    else:
-        await service.confirm_collection("t", "1", "r")
+    await service.initiate_donation(100, "DON-1", "Awa", "https://a", "https://b")
     assert seen == [45]

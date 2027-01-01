@@ -65,6 +65,7 @@ def build_job_registry() -> list[Job]:
     from app.services.kyc_reminder_service import send_pending_kyc_reminders
     from app.services.marketing_service import process_marketing_sequences
     from app.services.pending_donations import check_pending_donations
+    from app.services.payout_service import settle_unanswered_payouts
     from app.services.recurring_charge_service import process_recurring_charges
     from app.services.spending import send_receipt_reminders
 
@@ -113,6 +114,12 @@ def build_job_registry() -> list[Job]:
             name="Email Users About Fee Changes",
             func=send_fee_notices,
             trigger=CronTrigger(minute="*/5", timezone="UTC"),
+        ),
+        Job(
+            id="settle_unanswered_payouts",
+            name="Check Payouts The Gateway Never Answered",
+            func=settle_unanswered_payouts,
+            trigger=CronTrigger(minute="*/10", timezone="UTC"),
         ),
     ]
 

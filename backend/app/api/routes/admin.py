@@ -27,7 +27,16 @@ from app.services.email_service import render_kyc_approved_email, render_kyc_rej
 from app.services.hexai_service import HexAIGatewayError, HexAIPaymentService
 from app.services.fees import withdrawal_fee
 from app.services.money import floor_dalasi, split_whole_dalasi
-from app.services.payout_service import apply_payout_status, normalize_gateway_status
+from app.services.payout_service import (
+    apply_payout_status,
+    find_unanswered_payout,
+    lock_commissions,
+    lookup_payout,
+    normalize_gateway_status,
+    resume_payout,
+    send_payout,
+    settle_payout,
+)
 from app.services.admin_overview import campaign_overview, user_overview
 from app.services import email_verification
 from app.services.campaign_audit import (
@@ -935,58 +944,21 @@ async def verify_payout_with_gateway(
     admin_user: User = Depends(get_admin_user),
 ):
     """Guard rail: ask HPG for the payout's real status and reconcile ours.
-    Applies the transition only when the gateway reports a terminal state."""
+    Applies the transition only when the gateway reports a terminal state, or
+    has no record of a payout it never answered us about."""
     result = await db.execute(select(Payout).where(Payout.id == payout_id))
     payout = result.scalars().first()
     if not payout:
         raise HTTPException(status_code=404, detail="Payout not found")
 
-    if not payout.gateway_transaction_id:
-        # Predates gateway_transaction_id being captured — there is no
-        # working client_reference-based lookup on the current gateway.
-        return {
-            "payout_id": payout.id,
-            "client_reference": payout.client_reference,
-            "gateway_status": "NOT_FOUND",
-            "previous_status": payout.status,
-            "status": payout.status,
-            "applied": False,
-        }
-
+    previous_status = payout.status
     try:
-        gateway_response = await hexai_service.get_payout_status(payout.gateway_transaction_id)
+        record, applied = await settle_payout(db, payout, hexai_service, source="VERIFY")
     except HexAIGatewayError as exc:
-        if exc.status_code == 404:
-            return {
-                "payout_id": payout.id,
-                "client_reference": payout.client_reference,
-                "gateway_status": "NOT_FOUND",
-                "previous_status": payout.status,
-                "status": payout.status,
-                "applied": False,
-            }
         raise HTTPException(status_code=502, detail=f"Payout Gateway Error: {exc.message}")
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Payout Gateway Error: {exc}")
-
-    if not gateway_response:
-        return {
-            "payout_id": payout.id,
-            "client_reference": payout.client_reference,
-            "gateway_status": "NOT_FOUND",
-            "previous_status": payout.status,
-            "status": payout.status,
-            "applied": False,
-        }
-
-    gateway_data = gateway_response.get("data") or gateway_response
-    raw_status = gateway_data.get("status")
-    normalized = normalize_gateway_status(raw_status)
-
-    previous_status = payout.status
-    applied = False
-    if normalized:
-        applied = await apply_payout_status(db, payout, normalized, source="VERIFY")
+    raw_status = record.get("status") if record else "NOT_FOUND"
 
     logger.info(
         "Payout verified against gateway",
@@ -1033,20 +1005,18 @@ async def mark_payout_succeeded(
         raise HTTPException(status_code=409, detail=f"Payout is {payout.status}; only PENDING payouts can be manually marked succeeded")
 
     # Never override the gateway: if HPG has the payout, its status decides.
-    if payout.gateway_transaction_id:
-        try:
-            gateway_response = await hexai_service.get_payout_status(payout.gateway_transaction_id)
-        except HexAIGatewayError as exc:
-            if exc.status_code != 404:
-                raise HTTPException(status_code=502, detail=f"Couldn't confirm with the gateway ({exc.message}); try Verify again later")
-            gateway_response = None
-        except Exception:
-            raise HTTPException(status_code=502, detail="Couldn't confirm with the gateway; try Verify again later")
-        gateway_status = normalize_gateway_status(((gateway_response or {}).get("data") or gateway_response or {}).get("status"))
+    try:
+        record = await lookup_payout(payout, hexai_service)
+    except HexAIGatewayError as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't confirm with the gateway ({exc.message}); try Verify again later")
+    except Exception:
+        raise HTTPException(status_code=502, detail="Couldn't confirm with the gateway; try Verify again later")
+    if record is not None:
+        gateway_status = normalize_gateway_status(record.get("status"))
         if gateway_status == "FAILED":
             await apply_payout_status(db, payout, "FAILED", source="VERIFY")
             raise HTTPException(status_code=409, detail="The gateway reports this payout FAILED; it has been marked failed and the balance released")
-        if gateway_status != "SUCCEEDED" and gateway_response is not None:
+        if gateway_status != "SUCCEEDED":
             raise HTTPException(status_code=409, detail="The gateway still shows this payout as pending; wait for it to settle")
 
     await apply_payout_status(db, payout, "SUCCEEDED", source="MANUAL")
@@ -1359,12 +1329,7 @@ async def get_growth_metrics(
 
 # ===== Commissions & Revenue Management =====
 
-@router.get("/commissions", response_model=CommissionSummary)
-async def get_commissions_summary(
-    db: AsyncSession = Depends(get_db),
-    _admin_user: User = Depends(get_admin_user),
-):
-    """Get platform commissions summary and breakdown by source."""
+async def _commission_summary(db: AsyncSession) -> CommissionSummary:
     # Count only SUCCEEDED campaign payouts — failed payouts earned nothing.
     # Avoid NULL > 0 trap by using isnot(None) alongside the positivity check.
     payouts_result = await db.execute(
@@ -1408,8 +1373,26 @@ async def get_commissions_summary(
     # Commissions spent covering campaign overdrafts are no longer Kambeng's to withdraw.
     written_off_commissions = await commissions_written_off(db)
     available_commissions = total_commissions - withdrawn_commissions - pending_commissions - written_off_commissions
-    commission_count = len(payouts)
-    
+
+    return CommissionSummary(
+        total_commissions=total_commissions,
+        withdrawn_commissions=withdrawn_commissions,
+        pending_commissions=pending_commissions,
+        available_commissions=available_commissions,
+        commission_count=len(payouts),
+        written_off_commissions=written_off_commissions,
+        last_updated=datetime.now(UTC)
+    )
+
+
+@router.get("/commissions", response_model=CommissionSummary)
+async def get_commissions_summary(
+    db: AsyncSession = Depends(get_db),
+    _admin_user: User = Depends(get_admin_user),
+):
+    """Get platform commissions summary and breakdown by source."""
+    summary = await _commission_summary(db)
+
     await db.commit()
     
     await _log_audit_action(
@@ -1418,18 +1401,10 @@ async def get_commissions_summary(
         performed_by_admin_id=_admin_user.id,
         target_entity_type="COMMISSIONS",
         target_entity_id=0,
-        description=f"Admin viewed commissions summary. Available: {available_commissions}"
+        description=f"Admin viewed commissions summary. Available: {summary.available_commissions}"
     )
-    
-    return CommissionSummary(
-        total_commissions=total_commissions,
-        withdrawn_commissions=withdrawn_commissions,
-        pending_commissions=pending_commissions,
-        available_commissions=available_commissions,
-        commission_count=commission_count,
-        written_off_commissions=written_off_commissions,
-        last_updated=datetime.now(UTC)
-    )
+
+    return summary
 
 
 @router.get("/commissions/sources", response_model=List[CommissionSourceItem])
@@ -1493,13 +1468,6 @@ async def withdraw_commissions(
     if request.amount <= 0:
         raise HTTPException(status_code=400, detail="Withdrawal amount must be positive")
 
-    commissions = await get_commissions_summary(db=db, _admin_user=admin_user)
-    if request.amount > commissions.available_commissions:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Insufficient available commissions. Available: {floor_dalasi(max(commissions.available_commissions, 0)):.0f} GMD",
-        )
-
     # Decide destination Wave number:
     # Use the configured platform account if set; fall back to the requesting admin's number.
     recipient_wave = settings.ADMIN_COMMISSION_WAVE_NUMBER.strip() or admin_user.wave_number
@@ -1531,39 +1499,48 @@ async def withdraw_commissions(
     net_amount, sub_dalasi_remainder = split_whole_dalasi(net_amount)
     withdrawn_amount = round(request.amount - sub_dalasi_remainder, 2)
 
-    withdrawal_ref = f"ADMIN-COMM-{uuid.uuid4().hex[:12].upper()}"
+    recipient_name = admin_user.full_name or "Kambeng Admin"
+    same_withdrawal = {"campaign_id": None, "gross_amount": withdrawn_amount, "recipient_wave_number": recipient_wave}
 
-    # Call HexAI FIRST — don't write to DB until we know it accepted the request
-    try:
-        await hexai_service.initiate_payout(
-            requested_amount=net_amount,
-            recipient_mobile=recipient_wave,
-            payout_reference=withdrawal_ref,
-            recipient_name=admin_user.full_name or "Kambeng Admin",
-        )
-    except HexAIGatewayError as exc:
-        # A 4xx (e.g. amount_not_whole) is a permanent validation failure —
-        # don't present it as a transient gateway outage worth retrying.
+    # Asking again for a withdrawal the gateway never answered continues that
+    # one. Checked first: it already holds its part of the commissions.
+    unanswered = await find_unanswered_payout(db, **same_withdrawal)
+    if unanswered:
+        try:
+            confirmed = await resume_payout(db, unanswered, hexai_service, recipient_name=recipient_name)
+        except HexAIGatewayError as exc:
+            raise _commission_payout_refused(exc) from exc
+        if unanswered.status != "FAILED":
+            return _commission_withdrawal_response(unanswered, confirmed=confirmed)
+
+    # One commission withdrawal at a time from here to the commit, so the
+    # amount checked is the amount this payout is saved against. No gateway
+    # calls while this is held.
+    await lock_commissions(db)
+    twin = await find_unanswered_payout(db, **same_withdrawal)
+    if twin:  # the same request sent twice at once (a double click)
+        return _commission_withdrawal_response(twin, confirmed=False)
+    available = (await _commission_summary(db)).available_commissions
+    if request.amount > available:
         raise HTTPException(
-            status_code=400 if 400 <= exc.status_code < 500 else 502,
-            detail=f"HexAI payout failed: {exc.message}",
-        ) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"HexAI payout failed: {exc}") from exc
+            status_code=400,
+            detail=f"Insufficient available commissions. Available: {floor_dalasi(max(available, 0)):.0f} GMD",
+        )
 
-    # Persist the payout record (PENDING until webhook confirms)
     commission_payout = Payout(
-        campaign_id=None,
-        client_reference=withdrawal_ref,
-        gross_amount=withdrawn_amount,
-        hexai_fee=hexai_fee,
+        client_reference=f"ADMIN-COMM-{uuid.uuid4().hex[:12].upper()}",
         platform_commission=withdrawn_amount,
+        hexai_fee=hexai_fee,
         net_amount=net_amount,
         status="PENDING",
+        gateway_requested_at=datetime.now(UTC),
+        **same_withdrawal,
     )
     db.add(commission_payout)
     await db.flush()
 
+    # Commits the payout too. Saved before the gateway is called: from here it
+    # settles from HPG's webhook or a status check, whatever happens to this request.
     await _log_audit_action(
         db=db,
         action_type=AuditActionType.COMMISSION_WITHDRAWAL_INITIATED,
@@ -1577,20 +1554,32 @@ async def withdraw_commissions(
             + ")"
         ),
         details=request.reason or "No reason provided",
-        new_value=withdrawal_ref,
+        new_value=commission_payout.client_reference,
     )
 
-    await db.commit()
+    try:
+        confirmed = await send_payout(db, commission_payout, hexai_service, recipient_name=recipient_name)
+    except HexAIGatewayError as exc:
+        raise _commission_payout_refused(exc) from exc
+    return _commission_withdrawal_response(commission_payout, confirmed=confirmed)
 
+
+def _commission_payout_refused(exc: HexAIGatewayError) -> HTTPException:
+    return HTTPException(status_code=400, detail=f"HexAI payout failed: {exc.message}")
+
+
+def _commission_withdrawal_response(payout: Payout, *, confirmed: bool) -> AdminCommissionWithdrawalResponse:
     return AdminCommissionWithdrawalResponse(
-        withdrawal_id=withdrawal_ref,
-        amount=withdrawn_amount,
-        status="PENDING",
-        created_at=datetime.now(UTC),
+        withdrawal_id=payout.client_reference,
+        amount=payout.gross_amount,
+        status=payout.status,
+        created_at=payout.created_at or datetime.now(UTC),
         message=(
-            f"Payout of {net_amount:.0f} GMD initiated to {recipient_wave}. "
-            f"Reference: {withdrawal_ref}"
-        ),
+            f"Payout of {payout.net_amount:.0f} GMD initiated to {payout.recipient_wave_number}. "
+            if confirmed else
+            f"Payout of {payout.net_amount:.0f} GMD to {payout.recipient_wave_number} is saved, but the payment "
+            "gateway hasn't confirmed it yet. We'll keep checking and update its status. "
+        ) + f"Reference: {payout.client_reference}",
     )
 
 

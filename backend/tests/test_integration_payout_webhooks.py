@@ -167,10 +167,16 @@ async def test_admin_verify_payout_against_gateway(async_client, db_session, mon
 
 
 @pytest.mark.asyncio
-async def test_admin_verify_payout_without_gateway_transaction_id(async_client, db_session):
-    """Payouts made before gateway_transaction_id was captured have no way
-    to be looked up on the current gateway (the old client_reference-based
-    endpoint is dead) — verify degrades to NOT_FOUND instead of erroring."""
+async def test_admin_verify_payout_without_gateway_transaction_id(async_client, db_session, monkeypatch):
+    """Payouts without a gateway_transaction_id are looked up by our reference.
+    An old one the gateway doesn't know stays as it is: it was only saved
+    after the gateway accepted it, so a missing record proves nothing."""
+    from app.api.routes import admin as admin_routes
+
+    async def no_record(_reference):
+        return None
+
+    monkeypatch.setattr(admin_routes.hexai_service, "find_payout", no_record)
     payout = await _seed_payout(db_session, "PAYOUT-LEGACY-1", wave="+2207007778", email="legacy-owner@example.com")
     assert payout.gateway_transaction_id is None
 
@@ -195,7 +201,13 @@ async def test_admin_verify_payout_without_gateway_transaction_id(async_client, 
 
 
 @pytest.mark.asyncio
-async def test_admin_mark_payout_succeeded_manually(async_client, db_session):
+async def test_admin_mark_payout_succeeded_manually(async_client, db_session, monkeypatch):
+    from app.api.routes import admin as admin_routes
+
+    async def no_record(_reference):
+        return None
+
+    monkeypatch.setattr(admin_routes.hexai_service, "find_payout", no_record)
     payout = await _seed_payout(db_session, "PAYOUT-MANUAL-1", wave="+2207009999", email="manual-owner@example.com")
 
     admin = User(full_name="Admin Two", email="manual-admin@example.com", wave_number="+2207010101", password_hash="x", role="ADMIN")

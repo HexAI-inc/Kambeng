@@ -2,15 +2,19 @@
 
 import hashlib
 import hmac
+import html as html_module
 import json
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
 import app.services.donation_refunds as donation_refunds
+from app.api.routes import gateway_audit, payments
 from app.api.routes.auth import get_admin_user, get_current_user
+from app.db import database
 from app.main import app as fastapi_app
 from app.models.campaign import Campaign, CampaignMode, CampaignStatus
 from app.models.campaign_goal import CampaignGoal, GoalStatus
@@ -19,8 +23,10 @@ from app.models.ledger import TransactionLedger, TransactionStatus, TransactionT
 from app.models.payout import Payout
 from app.models.promotion import PromoApplication, Promotion, PromoType
 from app.models.user import User
+from app.services import gateway_check, pending_donations
 from app.services.campaign_audit import build_campaign_audit
 from app.services.growth_metrics import build_growth_metrics
+from app.services.hexai_service import HexAIGatewayError
 
 PAID = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 REFUNDED = "2026-12-20T10:00:01.000Z"
@@ -31,6 +37,35 @@ def mails(monkeypatch):
     sent = []
     monkeypatch.setattr(donation_refunds, "send_email", lambda to, subject, html: sent.append((to, subject, html)) or True)
     return sent
+
+
+@pytest.fixture(autouse=True)
+def gateway(monkeypatch):
+    """What the gateway itself has: reference -> (status, amount), or an error.
+    `_event` keeps it in step with the messages; a test can set it apart."""
+    record = {}
+
+    async def get_collection_status(reference):
+        payment = record[reference]
+        if isinstance(payment, Exception):
+            raise payment
+        return {"data": {"status": payment[0], "amount": payment[1], "currency": "GMD"}}
+
+    async def list_collections(*, status=None, limit, offset):
+        rows = [
+            {"client_reference": reference, "status": state, "amount": amount, "currency": "GMD", "created_at": PAID.isoformat()}
+            for reference, (state, amount) in record.items() if status in (None, state)
+        ]
+        return {"data": rows[offset:offset + limit]}
+
+    monkeypatch.setattr(gateway_check.hexai_service, "get_collection_status", get_collection_status)
+    monkeypatch.setattr(gateway_check.hexai_service, "list_collections", list_collections)
+    monkeypatch.setattr(gateway_audit, "gateway_payments", gateway_check.gateway_payments)
+    monkeypatch.setattr(payments, "HEXAI_POLL_SECONDS", 0)
+    monkeypatch.setitem(globals(), "_RECORD", record)
+    pending_donations._last_asked.clear()
+    pending_donations._reported.clear()
+    return record
 
 
 @pytest_asyncio.fixture
@@ -54,13 +89,24 @@ async def campaign(db_session, people):
     return campaign
 
 
+_RECORD: dict = {}
+
+
 async def _event(client, event, reference, **data):
+    if event == "payment.refunded":
+        _RECORD[reference] = ("REFUNDED", _RECORD.get(reference, (None, "1000.00"))[1])
+    elif event == "payment.succeeded":
+        _RECORD.setdefault(reference, ("SUCCEEDED", data.get("amount", "1000.00")))
+    response = await _send(client, event, reference, **data)
+    assert response.status_code == 200, response.text
+
+
+async def _send(client, event, reference, **data):
     body = json.dumps({"event": event, "data": {"reference": reference, "currency": "GMD", **data}}).encode()
     signature = hmac.new(b"test-webhook-secret", body, hashlib.sha256).hexdigest()
-    response = await client.post(
+    return await client.post(
         "/api/webhooks/hexai", content=body, headers={"x-hexai-signature": signature, "content-type": "application/json"}
     )
-    assert response.status_code == 200, response.text
 
 
 async def _refund(client, reference="DON-1", amount="1000.00", **data):
@@ -124,9 +170,10 @@ async def test_a_refund_comes_off_once(async_client, db_session, campaign, mails
 
 
 @pytest.mark.asyncio
-async def test_a_late_payment_event_does_not_credit_it_again(async_client, db_session, campaign, mails):
+async def test_a_late_payment_event_does_not_credit_it_again(async_client, db_session, campaign, mails, gateway):
     await _paid(async_client, db_session, campaign)
     await _refund(async_client)
+    gateway["DON-1"] = httpx.ReadTimeout("")  # settled, so nobody has to ask
     for event, status in (("payment.succeeded", "SUCCEEDED"), ("payment.failed", "FAILED")):
         await _event(async_client, event, "DON-1", status=status)
     await db_session.refresh(campaign)
@@ -147,15 +194,95 @@ async def test_a_refund_that_overtakes_the_payment_event(async_client, db_sessio
 
 
 @pytest.mark.asyncio
-async def test_the_status_check_books_a_refund_too(async_client, db_session, campaign, mails, monkeypatch):
-    async def status(reference):
-        return {"data": {"status": "REFUNDED"}}
-
-    monkeypatch.setattr("app.api.routes.payments.hexai_service.get_collection_status", status)
+async def test_the_status_check_books_a_refund_too(async_client, db_session, campaign, mails, gateway):
+    gateway["DON-1"] = ("REFUNDED", "1000.00")
     await _start(db_session, campaign)
     assert (await async_client.get("/api/payments/donations/DON-1/status")).json()["status"] == "REFUNDED"
     await db_session.refresh(campaign)
     assert campaign.amount_raised == 0.0
+    # Booked as a refund, with its own ledger row, and not only relabelled.
+    refunds = select(TransactionLedger).where(TransactionLedger.transaction_type == TransactionType.REFUND)
+    assert len((await db_session.execute(refunds)).scalars().all()) == 1
+
+
+# --- The gateway is asked before a refund is booked ---------------------------
+
+
+async def _message(client, amount="1000.00"):
+    return await _send(client, "payment.refunded", "DON-1", amount=amount, status="REFUNDED", completed_at=REFUNDED)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record, reason", [
+    (("SUCCEEDED", "1000.00"), "record does not show this refund"),
+    (("REFUND_PENDING", "1000.00"), "record does not show this refund"),
+    (("REFUNDED", "400.00"), "The gateway has 400.00 GMD, the donation is 1,000.00 GMD"),
+    (HexAIGatewayError(404, "x", "x"), "does not know this payment"),
+])
+async def test_a_refund_the_gateway_does_not_confirm_changes_nothing(async_client, db_session, campaign, mails, gateway, record, reason):
+    await _paid(async_client, db_session, campaign)
+    gateway["DON-1"] = record
+    assert (await _message(async_client)).status_code == 200
+    await db_session.refresh(campaign)
+    assert campaign.amount_raised == 980.0
+    [(_, subject, html)] = mails
+    assert subject == "A refund could not be booked"
+    assert reason in html_module.unescape(html)
+
+
+@pytest.mark.asyncio
+async def test_a_refund_waits_until_the_gateway_answers(async_client, db_session, campaign, mails, gateway):
+    await _paid(async_client, db_session, campaign)
+    gateway["DON-1"] = httpx.ReadTimeout("")
+    assert (await _message(async_client)).status_code == 503  # the gateway sends it again
+    await db_session.refresh(campaign)
+    assert (campaign.amount_raised, mails) == (980.0, [])
+    gateway["DON-1"] = ("REFUNDED", "1000.00")
+    assert (await _message(async_client)).status_code == 200
+    # Booked: a repeat does not need the gateway any more.
+    gateway["DON-1"] = httpx.ReadTimeout("")
+    assert (await _message(async_client)).status_code == 200
+    await db_session.refresh(campaign)
+    assert (campaign.amount_raised, mails) == (0.0, [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["PENDING", "FAILED"])
+async def test_a_late_payment_message_for_a_refunded_payment(async_client, db_session, campaign, mails, gateway, status):
+    await _start(db_session, campaign)
+    donation = (await db_session.execute(select(Donation))).scalars().one()
+    donation.status = status
+    await db_session.commit()
+    gateway["DON-1"] = ("REFUNDED", "1000.00")
+    assert (await _send(async_client, "payment.succeeded", "DON-1", amount="1000.00", status="SUCCEEDED")).status_code == 200
+    await db_session.refresh(donation)
+    await db_session.refresh(campaign)
+    assert (donation.status, campaign.amount_raised, mails) == ("REFUNDED", 0.0, [])
+
+
+@pytest.mark.asyncio
+async def test_the_job_finds_a_refund_without_a_message(
+    async_client, db_session, campaign, mails, gateway, monkeypatch, integration_session_factory
+):
+    monkeypatch.setattr(database, "AsyncSessionLocal", integration_session_factory)
+    await _paid(async_client, db_session, campaign)  # weeks ago
+    await _paid(async_client, db_session, campaign, "DON-2", 500.0)
+    gateway["DON-1"] = ("REFUNDED", "1000.00")
+    gateway["DON-9"] = ("REFUNDED", "70.00")  # not ours to book
+
+    report = (await async_client.get("/api/admin/gateway/reconciliation")).json()
+    assert [(d["client_reference"], d["local_status"], d["gateway_status"]) for d in report["discrepancies"]] == [
+        ("DON-1", "SUCCEEDED", "REFUNDED")
+    ]
+    for _ in range(2):
+        assert await pending_donations.check_pending_donations() == 0
+        await db_session.refresh(campaign)
+        assert campaign.amount_raised == 490.0
+    donation = (await db_session.execute(select(Donation).where(Donation.client_reference == "DON-1"))).scalars().one()
+    await db_session.refresh(donation)
+    assert (donation.status, donation.refunded_at.date()) == ("REFUNDED", datetime.now(UTC).date())
+    assert (await async_client.get("/api/admin/gateway/reconciliation")).json()["discrepancies"] == []
+    assert await _issues(db_session) == {}
 
 
 @pytest.mark.asyncio

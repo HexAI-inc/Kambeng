@@ -2,6 +2,10 @@ import httpx
 from app.core.config import settings
 from app.services.money import is_whole_dalasi
 
+# The gateway asks Wave, APS or the card company while we wait, which can take
+# half a minute.
+PAYMENT_TIMEOUT = httpx.Timeout(45, connect=5)
+
 
 class HexAIGatewayError(Exception):
     """Carries HPG's structured error (status/code/message) instead of a
@@ -78,7 +82,7 @@ class HexAIPaymentService:
         if customer_email:
             payload["customer_email"] = customer_email
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=PAYMENT_TIMEOUT) as client:
             response = await client.post(
                 f"{self.base_url}/collections/initiate",
                 json=payload,
@@ -92,19 +96,7 @@ class HexAIPaymentService:
 
     async def get_collection_status(self, client_reference: str) -> dict:
         """Check the current status of a collection using the client reference."""
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{self.base_url}/collections/status/{client_reference}",
-                headers=self.headers,
-            )
-
-            if response.status_code == 404:
-                raise Exception(f"Transaction {client_reference!r} not found at HexAI")
-
-            if response.status_code not in (200, 201):
-                raise Exception(f"HexAI Error ({response.status_code}): {response.text}")
-
-            return response.json()
+        return await self._request("GET", f"/collections/status/{client_reference}")
 
     async def get_payout_status(self, transaction_id: str) -> dict:
         """Check the current status of a payout using HPG's own transaction
@@ -117,6 +109,19 @@ class HexAIPaymentService:
         working replacement (it covers both collections and payouts)."""
         response_body = await self._request("GET", f"/client/transactions/{transaction_id}")
         return response_body
+
+    async def find_payout(self, client_reference: str) -> dict | None:
+        """HPG's record of a payout, looked up by our own reference — for when
+        we never received its transaction id. None means HPG has no such payout."""
+        body = await self._request(
+            "GET", "/client/transactions", params={"type": "PAYOUT", "search": client_reference},
+        )
+        records = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(records, list):
+            # Not an answer: reading it as "no such payout" could release money already sent.
+            raise HexAIGatewayError(status_code=502, code="unexpected_response", message="Unexpected transaction list from HexAI")
+        # `search` matches part of a reference.
+        return next((record for record in records if record.get("clientReference") == client_reference), None)
 
     async def initiate_payout(
         self,
@@ -159,7 +164,7 @@ class HexAIPaymentService:
             response = await client.post(
                 f"{self.base_url}/payouts/send",
                 json=payload,
-                headers=self.headers
+                headers={**self.headers, "idempotency-key": payout_reference},
             )
 
             # Raise HPG's structured error (e.g. amount_not_whole) rather than a

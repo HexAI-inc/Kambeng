@@ -39,7 +39,11 @@ async def reconcile_donation_status(
     source: ResolutionSource,
     reason: str | None = None,
     reviewed_by_admin_id: int | None = None,
+    gateway_confirmed: bool = False,
 ) -> dict[str, object]:
+    """Settle a donation. SUCCEEDED is final. FAILED becomes SUCCEEDED only with
+    `gateway_confirmed`: the donor tried again, and the gateway itself has just
+    told us the payment is there (see gateway_check.payment_outcome)."""
     # Callers often load the donation before reconciling (e.g. the status poll
     # checks it is PENDING, then waits on HexAI). populate_existing makes every
     # locked read below return the committed row, not that stale session copy —
@@ -63,7 +67,14 @@ async def reconcile_donation_status(
     campaign_just_completed: Campaign | None = None
     goal_just_completed: tuple[Campaign, str] | None = None
 
-    if previous_status in {"SUCCEEDED", "FAILED", "REFUNDED"} and previous_status != target_status:
+    paid_after_all = (
+        previous_status == "FAILED"
+        and target_status == "SUCCEEDED"
+        and gateway_confirmed
+        # What an admin rejected, only an admin can approve.
+        and (source == "MANUAL_ADMIN" or donation.reconciliation_source != "MANUAL_ADMIN")
+    )
+    if previous_status in {"SUCCEEDED", "FAILED", "REFUNDED"} and previous_status != target_status and not paid_after_all:
         raise DonationTransitionConflictError(
             f"Donation {client_reference!r} is already finalized as {previous_status}"
         )

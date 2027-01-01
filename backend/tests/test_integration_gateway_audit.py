@@ -103,12 +103,11 @@ async def test_gateway_reconciliation_flags_stale_pending_donation(async_client,
     db_session.add_all([stuck, fresh])
     await db_session.commit()
 
-    async def fake_get_collection_status(client_reference):
-        if client_reference == "DON-STUCK-1":
-            return {"data": {"status": "SUCCEEDED"}}
-        return {"data": {"status": "PENDING"}}
+    async def fake_list_collections(*, limit, offset):
+        rows = [("DON-STUCK-1", "SUCCEEDED"), ("DON-FRESH-1", "SUCCEEDED")]
+        return {"data": [{"client_reference": ref, "status": status} for ref, status in rows][offset:]}
 
-    monkeypatch.setattr(gateway_audit_router.hexai_service, "get_collection_status", fake_get_collection_status)
+    monkeypatch.setattr("app.services.gateway_check.hexai_service.list_collections", fake_list_collections)
 
     resp = await async_client.get("/api/admin/gateway/reconciliation?stale_after_minutes=10", headers=headers)
     assert resp.status_code == 200, resp.text

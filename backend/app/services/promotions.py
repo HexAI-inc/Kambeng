@@ -180,6 +180,29 @@ async def record_withdrawal_waiver_application(
     return application
 
 
+async def release_withdrawal_waiver(db: AsyncSession, payout: Payout) -> None:
+    """Undo record_withdrawal_waiver_application for a payout that was never
+    sent, so a one-time waiver can still be used. The caller commits."""
+    if payout.promo_application_id is None:
+        return
+    application = await db.get(PromoApplication, payout.promo_application_id)
+    if application is None or application.reversed:
+        return
+    application.reversed = True
+
+    promo = await get_promotion(db, application.promotion_id)
+    if promo is not None and promo.promo_type == PromoType.ORGANISER_REFERRAL.value:
+        referral = (await db.execute(
+            select(Referral).where(
+                Referral.referrer_user_id == application.user_id,
+                Referral.referral_type == ReferralType.ORGANISER_REFERRAL.value,
+                Referral.reward_applied.is_(True),
+            ).order_by(Referral.created_at.desc())
+        )).scalars().first()
+        if referral is not None:
+            referral.reward_applied = False
+
+
 # ---------------------------------------------------------------------------
 # Donation-time promos: fee absorption (donor_fee_free_day, first_donation_bonus)
 # and matched donations

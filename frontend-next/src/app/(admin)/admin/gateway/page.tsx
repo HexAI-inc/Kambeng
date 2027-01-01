@@ -5,6 +5,8 @@ import { motion } from "framer-motion";
 import { isAxiosError } from "axios";
 
 import { api } from "@/lib/api";
+import { useApproveDonation } from "@/hooks/use-frontend-data";
+import { AppButton, useAppFeedback } from "@/components/ui";
 import { StyledSelect } from "@/components/ui/styled-select";
 
 const BLUE = "#14784a";
@@ -64,6 +66,7 @@ type GatewayTransaction = {
 type Discrepancy = {
   donation_id: number; client_reference: string; campaign_title: string | null;
   local_status: string; gateway_status: string; amount: number; created_at: string | null;
+  gateway_amount: string; amount_matches: boolean;
 };
 
 export default function AdminGatewayPage() {
@@ -86,6 +89,9 @@ export default function AdminGatewayPage() {
 
   const [reconLoading, setReconLoading] = useState(false);
   const [reconResult, setReconResult] = useState<{ checked: number; discrepancies: Discrepancy[] } | null>(null);
+
+  const { message } = useAppFeedback();
+  const approveDonation = useApproveDonation();
 
   const loadSummary = useCallback(async () => {
     setLoadingSummary(true);
@@ -169,6 +175,16 @@ export default function AdminGatewayPage() {
     }
   };
 
+  const creditDonation = async (reference: string) => {
+    try {
+      await approveDonation.mutateAsync(reference);
+      message.success(`${reference} credited to its campaign`);
+      setReconResult((prev) => prev && { ...prev, discrepancies: prev.discrepancies.filter((d) => d.client_reference !== reference) });
+    } catch (err) {
+      message.error(getServerErrorMessage(err));
+    }
+  };
+
   const balanceCards = balance ? [
     { label: "Available balance", value: balance.available_balance, color: GREEN },
     { label: "Total collected", value: balance.total_collected, color: BLUE },
@@ -238,23 +254,33 @@ export default function AdminGatewayPage() {
             disabled={reconLoading}
             style={{ padding: "8px 16px", borderRadius: 9, border: "none", background: `${BLUE}`, color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: reconLoading ? 0.6 : 1, whiteSpace: "nowrap" }}
           >
-            {reconLoading ? "Checking…" : "Check stale PENDING donations"}
+            {reconLoading ? "Checking…" : "Compare with the gateway"}
           </button>
         </div>
         <p style={{ margin: "8px 0 12px", fontSize: 12, color: "#56625b", lineHeight: 1.6 }}>
-          Cross-checks donations we still show as PENDING against the gateway&apos;s own record — catches donations stuck locally after a webhook delivery failure.
+          Compares donations we show as PENDING or FAILED with the gateway&apos;s own record. Finds payments and refunds that we did not notice.
         </p>
         {reconResult && (
           <div>
-            <div style={{ fontSize: 12, color: "#56625b", marginBottom: 10 }}>Checked {reconResult.checked} stale donation(s).</div>
+            <div style={{ fontSize: 12, color: "#56625b", marginBottom: 10 }}>Checked {reconResult.checked} donation(s).</div>
             {reconResult.discrepancies.length === 0 ? (
               <div style={{ fontSize: 13, color: GREEN }}>No discrepancies found.</div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {reconResult.discrepancies.map((d) => (
-                  <div key={d.donation_id} style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 8, background: "#fef4f4", border: "1px solid rgba(239,68,68,0.2)", fontSize: 12 }}>
-                    <span style={{ color: "#15201a" }}>{d.client_reference} — {d.campaign_title ?? "unknown campaign"}</span>
-                    <span style={{ color: RED }}>local: {d.local_status} → gateway: {d.gateway_status}</span>
+                  <div key={d.donation_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 8, background: "#fef4f4", border: "1px solid rgba(239,68,68,0.2)", fontSize: 12 }}>
+                    <span style={{ color: "#15201a" }}>{d.client_reference} — {d.campaign_title ?? "unknown campaign"}, {d.amount.toLocaleString()} GMD</span>
+                    <span style={{ color: RED }}>local: {d.local_status} → gateway: {d.gateway_status}{!d.amount_matches && `, ${d.gateway_amount}`}</span>
+                    {d.gateway_status === "SUCCEEDED" && d.amount_matches && (
+                      <AppButton
+                        size="small"
+                        type="primary"
+                        loading={approveDonation.isPending && approveDonation.variables === d.client_reference}
+                        onClick={() => void creditDonation(d.client_reference)}
+                      >
+                        Credit donation
+                      </AppButton>
+                    )}
                   </div>
                 ))}
               </div>

@@ -63,6 +63,10 @@ def test_webhook_signature_validation_and_reconciliation(client, auth_headers, m
     raw = json.dumps(payload).encode("utf-8")
     signature = hmac.new(b"test-webhook-secret", raw, hashlib.sha256).hexdigest()
 
+    async def paid(_reference):
+        return {"data": {"status": "SUCCEEDED", "amount": "100.00", "currency": "GMD"}}
+
+    monkeypatch.setattr("app.services.gateway_check.hexai_service.get_collection_status", paid)
     valid_response = client.post(
         "/api/webhooks/hexai",
         content=raw,

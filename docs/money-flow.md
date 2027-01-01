@@ -124,16 +124,33 @@ Step by step:
 
 1. **Initiate.** The API asks HPG for a collection session *first*; only if HPG accepts does it write a `Donation` row (`status=PENDING`, optionally attributed to a `CampaignGoal` via `goal_id`, and linked to the donor's account via `user_id` when they're logged in — anonymous quick-pay stays unlinked) and a mirrored `TransactionLedger` row (`DONATION`, `PENDING`, gross = net at this point since fees aren't known to be owed until success). Linked donations power the donor's giving history at `GET /payments/donations/me`.
 2. **Donor pays** on the Wave page HPG returned. Kambeng is not in that loop.
-3. **Resolution.** Exactly one of four paths finalizes the donation — all of them funnel through `reconcile_donation_status`, which is the **only** function allowed to move donation money state:
-   - **Webhook** (`POST /webhooks/hexai`, HMAC-verified against `HEXAI_WEBHOOK_SECRET`): `DON-`/`REC-` references with a terminal status.
-   - **Client poll** (`GET /payments/donations/{ref}/status`): the payment success page polls; if the donation is still PENDING the API asks HPG's `collections/status/{ref}` directly and reconciles on the spot (source `WEBHOOK`, reason `hexai_poll_confirmed`). This covers lost webhooks.
+3. **Resolution.** Exactly one of five paths finalizes the donation — all of them funnel through `reconcile_donation_status`, which is the **only** function allowed to move donation money state:
+   - **Webhook** (`POST /webhooks/hexai`, HMAC-verified against `HEXAI_WEBHOOK_SECRET`): `DON-`/`REC-` references with a terminal status. The message only says which payment to look at: the API asks HPG for that payment, and HPG's answer decides (see below).
+   - **Client poll** (`GET /payments/donations/{ref}/status`): the payment success page polls; if the donation is still PENDING the API asks HPG the same way and reconciles on the spot (source `WEBHOOK`, reason `hexai_poll_confirmed`). The page asks every five seconds for a minute; the API asks HPG at most once in 15 seconds for each donation.
+   - **Scheduled check** (every five minutes, [pending_donations.py](../backend/app/services/pending_donations.py)): finds a payment when no message arrives and the donor does not come back (source `WEBHOOK`, reason `scheduled_check`). See below.
    - **Stripe confirm** (see Flow 2).
    - **Manual admin** (`POST /payments/admin/donations/{ref}/approve|reject`): audited via `DONATION_MANUAL_APPROVED`.
+
+**Asking HPG** ([gateway_check.py](../backend/app/services/gateway_check.py)). Before a pending donation changes, the API reads the payment at `collections/status/{ref}` with its own key:
+
+- Paid, with the same amount in GMD: credited. Failed, cancelled or expired: `FAILED`. Still open: nothing changes.
+- Refunded: booked as a refund, also when we never heard of the payment (see Refunds).
+- Another amount or currency, or a payment HPG does not know: nothing changes and admins get an email. After comparing, they can compare it in `/admin/gateway`.
+- No answer: nothing changes, and the webhook answers 503 so that HPG sends the message again (5 attempts over about 51 minutes).
+
+In production, messages HPG marks as test traffic are ignored, for donations and payouts.
+
+**The scheduled check** runs in the worker. It reads HPG's list of paid payments of the last day, and asks about each open donation: every run in its first hour, then once an hour, then once a day, for a week. After that, `/admin/gateway` still finds it. It also reads the list of refunded payments, so a refund whose message was lost is booked as well. New donations go first, and one run makes at most 15 requests, because HPG accepts 100 in 15 minutes from us, donors included. If the job has not finished for about 15 minutes, admins get an email, then one every six hours. That email comes from the worker itself, so it cannot tell that the worker is down.
+
+**When HPG is slow.** Starting a payment and confirming a code wait up to 45 seconds. If a new payment gets no answer, the donor is asked to wait and try again: without a payment link nothing can be paid. If a code gets no answer, the wallet may have been charged, so the donation stays `PENDING` and the donor sees "Waiting for confirmation".
+
+`scripts/compare_donations_with_gateway.py` lists every donation that differs from HPG's own list. It changes nothing.
 
 **What `reconcile_donation_status` guarantees** (all under `SELECT ... FOR UPDATE`):
 
 - **Idempotent**: re-delivering the same terminal status is a no-op.
 - **Conflict-safe**: a donation already finalized as `SUCCEEDED` cannot flip to `FAILED` (raises `DonationTransitionConflictError`) — no source can overwrite another.
+- **Paid after a failed try**: a donor can try again on the same payment page. `FAILED` becomes `SUCCEEDED` once, and only after HPG has just confirmed the payment. A donation an admin rejected stays rejected: if HPG then reports it paid, admins get an email, and only an admin can approve it (HPG is asked again). `/admin/gateway` lists every pending or failed donation that HPG has as paid.
 - On success it computes the HPG collection fee **at the fee of that donation's rail on the day it was started** (2% mobile money and 6% card until an announced change), stores it on the donation (`collection_fee`) and `hexai_fee`/`net_amount` on the ledger row, and **credits `campaign.amount_raised` with the NET amount** — D980 of a D1,000 Wave gift, D940 of the same gift by card, both whole dalasi. Goal progress (`goal.amount_raised`) gets the same net credit, and a `TARGET`-mode campaign auto-`CLOSED`s when it reaches its target.
 - Ledger row is flipped to `SUCCEEDED`/`FAILED` with reconciliation metadata (source, reason, admin, timestamp).
 
@@ -141,11 +158,12 @@ Step by step:
 
 When a payment goes back to the donor, HPG sends `payment.refunded` with the donation's reference. Only full refunds exist. [donation_refunds.py](../backend/app/services/donation_refunds.py) books it once, however often the event arrives:
 
-- The donation becomes `REFUNDED`, and `refunded_at` holds the day of the refund. A late payment event cannot credit it again.
+- HPG is asked first, as for a payment. Only when its own record says refunded, for the donation's amount, is the refund booked. No answer: the webhook answers 503 and HPG sends the message again.
+- The donation becomes `REFUNDED`, and `refunded_at` holds the day of the refund (the day we found it, when the message was lost). A late payment event cannot credit it again.
 - The campaign and its goal lose what the donation gave them: the net amount at the fee it was charged, plus a fee Kambeng covered and any match. The match returns to its pool. A campaign or goal that was completed and is now below its target opens again.
 - **Reports:** the payment stays in the figures of its own day, marked as refunded. The refund comes off on the day it was made. In the ledger the payment becomes `REVERSED` and the refund is a `REFUND` row, also `REVERSED`, with negative amounts. Together they are zero, so totals over `SUCCEEDED` rows need neither.
 - **Already withdrawn:** the campaign's balance goes below zero and is shown that way to its organizer and in Reconciliations. Nothing can be withdrawn until new donations fill the gap, or an admin writes it off against commissions. Admins get an email at once, and the daily money audit repeats it until the balance is back at zero.
-- **A refund we can't book** (unknown reference, or not the whole amount) changes nothing, and admins get an email.
+- **A refund we can't book** (unknown reference, not the whole amount, or not in HPG's own record) changes nothing, and admins get an email.
 
 `payment.refund_failed` changes nothing: the donor was not paid back and the donation stands.
 
@@ -185,20 +203,34 @@ Recurring donations are **donor-initiated, not auto-charged** — Wave has no ca
 
 ### Execution order (deliberate)
 
-HPG's `payouts/send` is called **before** anything is written to the DB — if the gateway rejects, no orphan rows. On acceptance:
+1. The `campaigns` row is locked and the balance checked against it.
+2. The payout is written and committed: a `Payout` row (`PAYOUT-<ms-timestamp>-<random>`, full fee breakdown, `status=PENDING`) and a `TransactionLedger` row (`WITHDRAWAL`, `PENDING`, same breakdown).
+3. HPG's `payouts/send` is called, with the payout's `client_reference` as the `idempotency-key`.
 
-- `Payout` row: `PAYOUT-<ms-timestamp>`, full fee breakdown, `status=PENDING`
-- `TransactionLedger` row: `WITHDRAWAL`, `PENDING`, same breakdown
-- "Withdrawal initiated" email to the organizer
+What happens next depends on HPG's answer:
 
-### Resolution — four paths, one function
+| HPG's answer | Payout |
+|---|---|
+| Accepted | stays `PENDING`, HPG's transaction id is stored, "Withdrawal initiated" email goes out |
+| Refused (4xx) | `FAILED`, the hold on the balance and any fee waiver are released |
+| None, or one that doesn't settle it (timeout, 5xx, 408, 409) | stays `PENDING` and keeps its hold |
+
+A payout HPG never answered has `gateway_requested_at` but no `gateway_transaction_id`. It is looked up at HPG by our reference (`GET /client/transactions?type=PAYOUT&search=…`): when the same withdrawal is requested again, on every status check below, and every 10 minutes by the `settle_unanswered_payouts` job. If HPG has it, its id and status are recorded. If HPG has no record of it 10 minutes after we last asked:
+
+- requesting the same withdrawal again sends the same payout again, with the same reference and key;
+- a status check marks it `FAILED` (the scheduled job waits an hour).
+
+HPG being unreachable is never read as "no record".
+
+### Resolution — five paths, one function
 
 All payout state changes go through `payout_service.apply_payout_status` (idempotent; updates the matching `WITHDRAWAL` ledger row in the same commit; sends the confirmed/failed email to the organizer; logs every transition with its source):
 
 | Path | Trigger | Source tag |
 |---|---|---|
 | **Webhook** | HPG notifies. Matched by `PAYOUT-`/`OUT-`/`ADMIN-COMM-` prefix on **any** event name; body parsed leniently (transaction under `transaction`/`payout`/`data` or top-level); status wording normalized (`SUCCESS`, `COMPLETED`, `PAID`, `DELIVERED` → SUCCEEDED; `CANCELLED`, `REJECTED`, `EXPIRED`, … → FAILED) | `WEBHOOK` |
-| **Owner poll** | `GET /payments/withdraw/status/{ref}` — the dashboard polls; if PENDING, asks HPG `payouts/status/{ref}` directly and reconciles | `POLL` |
+| **Owner poll** | `GET /payments/withdraw/status/{ref}` — if PENDING, asks HPG directly and reconciles | `POLL` |
+| **Scheduled check** | `settle_unanswered_payouts` in the worker, every 10 minutes, for payouts HPG never answered | `WORKER` |
 | **Admin verify** (guard rail 1) | `POST /admin/payouts/{id}/verify` — "Verify with HPG" button on `/admin/payouts`; fetches the gateway's real status and applies it if terminal | `VERIFY` |
 | **Manual override** (guard rail 2) | `POST /admin/payouts/{id}/mark-succeeded` — "Mark paid" button; **only** PENDING→SUCCEEDED (409 otherwise), written to the admin audit log as `PAYOUT_MANUAL_OVERRIDE` | `MANUAL` |
 
@@ -217,7 +249,7 @@ pending    = Σ platform_commission over PENDING  admin payouts    (campaign_id 
 available  = earned − withdrawn − pending
 ```
 
-**Withdrawal** (`POST /admin/commissions/withdraw`): validates against `available`, sends via HPG (no payout fee; floored to a whole dalasi like every payout — the remainder stays in `available_commissions`) to `ADMIN_COMMISSION_WAVE_NUMBER`, records a `Payout` with `campaign_id=NULL` and reference `ADMIN-COMM-…`, audit-logs `COMMISSION_WITHDRAWAL_INITIATED`, and resolves through the exact same four payout paths as Flow 4 (the `ADMIN-COMM-` prefix is in the webhook's payout matcher).
+**Withdrawal** (`POST /admin/commissions/withdraw`): validates against `available`, one request at a time, saves a `Payout` with `campaign_id=NULL` and reference `ADMIN-COMM-…`, audit-logs `COMMISSION_WITHDRAWAL_INITIATED`, and then sends via HPG (no payout fee; floored to a whole dalasi like every payout — the remainder stays in `available_commissions`) to `ADMIN_COMMISSION_WAVE_NUMBER`. It is sent, retried and resolved like the payouts in Flow 4 (the `ADMIN-COMM-` prefix is in the webhook's payout matcher).
 
 ## 9. The three books
 
@@ -237,9 +269,8 @@ Supporting records: `admin_audit_logs` (manual approvals/overrides/commission wi
 
 Ordered by risk:
 
-1. **Commission double-spend window.** `available_commissions` subtracts pending admin withdrawals, but two concurrent requests can both pass validation before either row commits (no lock around read-then-write).
-2. **Unpaid recurring links accumulate as PENDING donations** with PENDING ledger rows, indistinguishable at a glance from payment failures. Consider expiring them after N days.
-3. **Fee assumptions are config, not contract.** The 2% and 6% figures mirror what HPG currently charges. If HPG changes a rate and the env vars don't move in lockstep, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
+1. **Unpaid recurring links accumulate as PENDING donations** with PENDING ledger rows, indistinguishable at a glance from payment failures. Consider expiring them after N days.
+2. **Fee assumptions are config, not contract.** The 2% and 6% figures mirror what HPG currently charges. If HPG changes a rate and the env vars don't move in lockstep, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
 
 **Fixed 2026-07-12** (kept here for history):
 

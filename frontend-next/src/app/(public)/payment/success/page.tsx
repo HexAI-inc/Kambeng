@@ -1,38 +1,21 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import EmailCaptureForm from "@/components/marketing/email-capture-form";
+import { usePaymentStatus } from "@/hooks/use-frontend-data";
 
 const GREEN = "#1f9960";
 const BLUE = "#14784a";
 const RED = "#d42f2f";
 
-type DonationStatus = {
-  client_reference: string;
-  status: "PENDING" | "SUCCEEDED" | "FAILED" | "REFUNDED";
-  amount: number;
-  campaign_slug: string | null;
-  campaign_title: string | null;
-};
-
 function PaymentSuccessContent() {
   const searchParams = useSearchParams();
-  const ref = searchParams?.get("ref");
+  const ref = searchParams?.get("ref") ?? null;
   const slug = searchParams?.get("slug");
 
-  const [donation, setDonation] = useState<DonationStatus | null>(null);
-  const fetchedRef = useRef(false);
-
-  useEffect(() => {
-    if (!ref || fetchedRef.current) return;
-    fetchedRef.current = true;
-    fetch(`/api/backend/payments/donations/${ref}/status`)
-      .then((r) => r.ok ? r.json() : null)
-      .then((data: DonationStatus | null) => { if (data) setDonation(data); })
-      .catch(() => undefined);
-  }, [ref]);
+  const { payment: donation, isWaiting } = usePaymentStatus(ref);
 
   const campaignSlug = donation?.campaign_slug ?? slug;
   const isConfirmed = donation?.status === "SUCCEEDED";
@@ -41,7 +24,7 @@ function PaymentSuccessContent() {
   const isPending = !isConfirmed && !isFailed && !isRefunded;
 
   const statusColor = isConfirmed ? GREEN : isFailed ? RED : BLUE;
-  const icon = isConfirmed ? "✓" : isFailed ? "✕" : isRefunded ? "↩" : null;
+  const icon = isConfirmed ? "✓" : isFailed ? "✕" : isRefunded ? "↩" : isWaiting ? null : "…";
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: "32px 16px" }}>
@@ -60,7 +43,7 @@ function PaymentSuccessContent() {
         </div>
 
         <div style={{ fontSize: 24, fontWeight: 900, color: "#15201a", letterSpacing: "-0.03em", marginBottom: 10 }}>
-          {isConfirmed ? "Donation confirmed!" : isFailed ? "Payment not completed" : isRefunded ? "Donation refunded" : "Payment received"}
+          {isConfirmed ? "Donation confirmed!" : isFailed ? "Payment not completed" : isRefunded ? "Donation refunded" : "Waiting for confirmation"}
         </div>
 
         <div style={{ fontSize: 14, color: "#626d66", lineHeight: 1.7, marginBottom: 28 }}>
@@ -76,8 +59,11 @@ function PaymentSuccessContent() {
             <>Your donation of {donation.amount.toLocaleString()} GMD was refunded to the account you paid with.</>
           ) : (
             <>
-              Your payment is on its way. We&apos;re waiting for confirmation from Wave — this usually takes a few seconds.
-              If it doesn&apos;t reflect on the campaign shortly, please check your Wave app.
+              {isWaiting
+                ? "We are waiting for confirmation of your payment. This usually takes a few seconds."
+                : "Your payment is not confirmed yet."}{" "}
+              You can close this page: we keep checking, and your donation is added as soon as the payment is confirmed.
+              If you have paid, please do not pay again.
             </>
           )}
         </div>
@@ -91,7 +77,7 @@ function PaymentSuccessContent() {
             color: statusColor,
             border: `1px solid rgba(${isConfirmed ? "31,153,96" : isFailed ? "239,68,68" : "20,120,74"},0.25)`,
           }}>
-            {isConfirmed ? "Confirmed" : isFailed ? "Failed" : isRefunded ? "Refunded" : "Processing"}
+            {isConfirmed ? "Confirmed" : isFailed ? "Failed" : isRefunded ? "Refunded" : "Waiting"}
           </div>
         )}
 
@@ -104,12 +90,12 @@ function PaymentSuccessContent() {
               {isPending ? "Back to campaign" : isConfirmed ? "See campaign" : "Back to campaign"}
             </Link>
           )}
-          {(isFailed || isPending) && campaignSlug && (
+          {isFailed && campaignSlug && (
             <Link
               href={`/quick-pay/${campaignSlug}`}
               style={{ display: "block", padding: "12px", borderRadius: 10, border: "1px solid rgba(21,32,26,0.1)", background: "#fff", color: "#56625b", fontSize: 14, fontWeight: 600, textDecoration: "none" }}
             >
-              {isFailed ? "Try again" : "Donate again"}
+              Try again
             </Link>
           )}
           {!campaignSlug && (

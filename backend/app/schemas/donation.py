@@ -4,14 +4,14 @@ from app.schemas.money import DonationAmount
 from typing import Literal, Optional
 from datetime import datetime
 
-# Gateway-supported rails for /collections/initiate (see HPG API reference).
+# Rails for /collections/initiate (see HPG API reference). "aps" is no longer
+# offered: it is still parsed so that an old open page or client gets a clear
+# refusal from POST /payments/donate instead of a validation error.
 DonationProvider = Literal["wave", "waychit_card", "aps"]
 
 # Waychit Card requires a customer_email on the gateway's side (an identity
 # step) — confirmed via its explicit error ("Waychit card sessions require
-# a customer email"), undocumented in HPG's public API reference. APS does
-# NOT require it (confirmed) — its "authorize-customer ... Validation
-# errors" failure was something else (see customer_mobile handling below).
+# a customer email"), undocumented in HPG's public API reference.
 PROVIDERS_REQUIRING_EMAIL = {"waychit_card"}
 
 class DonationBase(BaseModel):
@@ -29,9 +29,7 @@ class DonationCreate(DonationBase):
     # Up to a few years ahead so current pupils can give too.
     graduating_class: Optional[int] = Field(default=None, ge=1940, le=datetime.now().year + 8)
     provider: Optional[DonationProvider] = None
-    # Required only for provider="aps" — APS texts the OTP to this number.
-    customer_mobile: Optional[str] = Field(default=None, max_length=20)
-    # Required for provider in {"aps", "waychit_card"} — see note above.
+    # Required for provider="waychit_card" — see note above.
     customer_email: Optional[EmailStr] = None
 
     @field_validator("provider")
@@ -40,26 +38,10 @@ class DonationCreate(DonationBase):
         return value.lower() if value else None
 
     @model_validator(mode="after")
-    def require_mobile_for_aps(self) -> "DonationCreate":
-        if self.provider == "aps" and not (self.customer_mobile or "").strip():
-            raise ValueError("customer_mobile is required for APS donations")
-        return self
-
-    @model_validator(mode="after")
     def require_email_for_card(self) -> "DonationCreate":
         if self.provider in PROVIDERS_REQUIRING_EMAIL and not self.customer_email:
             raise ValueError(f"customer_email is required for {self.provider} donations")
         return self
-
-
-class ApsConfirmRequest(BaseModel):
-    client_reference: str
-    otp: str = Field(..., min_length=4, max_length=10)
-
-
-class ApsConfirmResponse(BaseModel):
-    status: str  # SUCCEEDED | FAILED | PENDING (no answer yet)
-    client_reference: str
 
 class DonationRead(DonationBase):
     id: int

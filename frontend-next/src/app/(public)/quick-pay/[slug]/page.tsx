@@ -19,7 +19,7 @@ const QUICK_AMOUNTS = [50, 100, 200, 500, 1000];
 // Below this the rail's cut and the per-transaction overhead swallow the gift.
 // Mirrors MINIMUM_DONATION_GMD on the server.
 const MIN_DONATION_GMD = 10;
-type PaymentMethod = "wave" | "aps" | "card";
+type PaymentMethod = "wave" | "card";
 
 // ─────────────────────────────────────────────────────────────
 // Tiny utility components
@@ -59,13 +59,11 @@ function MastercardIcon() {
 // ─────────────────────────────────────────────────────────────
 const METHODS: { id: PaymentMethod; label: string; shortLabel: string }[] = [
   { id: "wave", label: "Wave Money", shortLabel: "Wave" },
-  { id: "aps", label: "APS Money", shortLabel: "APS" },
   { id: "card", label: "Card", shortLabel: "Card" },
 ];
 
 const METHOD_ACCENT: Record<PaymentMethod, string> = {
   wave: "#14784a",
-  aps: "#c97a06",
   card: "#6366f1",
 };
 
@@ -83,10 +81,6 @@ export default function QuickPayPage() {
   const [message, setMessage] = useState("");
   const [graduatingClass, setGraduatingClass] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("wave");
-  const [apsPhone, setApsPhone] = useState("");
-  const [apsStep, setApsStep] = useState<"phone" | "otp">("phone");
-  const [apsOtp, setApsOtp] = useState("");
-  const [apsClientReference, setApsClientReference] = useState<string | null>(null);
   const [selectedGoalId, setSelectedGoalId] = useState<number | null>(
     searchParams?.get("goalId") ? Number(searchParams.get("goalId")) : null,
   );
@@ -125,20 +119,8 @@ export default function QuickPayPage() {
   };
 
   // Card requires an email on the gateway's side (an identity step) —
-  // Wave and APS don't, so this is only checked for the card tab.
+  // Wave doesn't, so this is only checked for the card tab.
   const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-
-  // Gambian mobile numbers are +220 followed by 7 digits. Donors commonly
-  // type a leading 0 (a habit from local dialing) or re-type the 220
-  // country code out of caution — normalize both instead of silently
-  // truncating to the wrong 7 digits, which is what a hard 7-char cap on
-  // the raw input field was doing before.
-  const normalizeApsMobile = (raw: string): string | null => {
-    let digits = raw.replace(/\D/g, "");
-    if (digits.length === 10 && digits.startsWith("220")) digits = digits.slice(3);
-    if (digits.length === 8 && digits.startsWith("0")) digits = digits.slice(1);
-    return digits.length === 7 ? digits : null;
-  };
 
   const handleWaveDonate = async () => {
     const parsed = validateCommon();
@@ -195,67 +177,6 @@ export default function QuickPayPage() {
       window.location.assign(payload.redirect_url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to initiate donation.");
-      setIsSubmitting(false);
-    }
-  };
-
-  // APS is a two-step wallet + OTP charge, no redirect. Step 1 sends the
-  // phone number and gets back a request_token; step 2 submits the code
-  // APS texted the donor to actually charge the wallet.
-  const handleApsSendCode = async () => {
-    const parsed = validateCommon();
-    if (parsed === null || !campaign) return;
-    const normalizedMobile = normalizeApsMobile(apsPhone);
-    if (!normalizedMobile) { setError("Enter a valid 7-digit Gambian mobile number."); return; }
-    setIsSubmitting(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/backend/payments/donate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          campaign_id: campaign.id,
-          goal_id: selectedGoalId ?? undefined,
-          amount: parsed,
-          donor_name: donorName.trim() || "Anonymous",
-          message: message.trim() || undefined,
-          graduating_class: campaign?.class_board_enabled && graduatingClass ? Number(graduatingClass) : undefined,
-          provider: "aps",
-          // No "+220" prefix — the gateway's authorize-customer step wants
-          // just the local 7-digit number.
-          customer_mobile: normalizedMobile,
-        }),
-      });
-      const payload = await res.json().catch(() => ({})) as { client_reference?: string; otp_required?: boolean; detail?: string };
-      if (!res.ok) throw new Error(payload.detail ?? "Unable to send verification code.");
-      if (!payload.otp_required || !payload.client_reference) throw new Error("Unexpected response from server.");
-      setApsClientReference(payload.client_reference);
-      setApsStep("otp");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to send verification code.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleApsConfirmCode = async () => {
-    if (!apsClientReference) return;
-    if (apsOtp.trim().length < 4) { setError("Enter the code you were texted."); return; }
-    setIsSubmitting(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/backend/payments/aps/confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ client_reference: apsClientReference, otp: apsOtp.trim() }),
-      });
-      const payload = await res.json().catch(() => ({})) as { status?: string; detail?: string };
-      if (!res.ok) throw new Error(payload.detail ?? "Could not confirm the code. Please try again.");
-      // Not failed, but no answer yet: the success page waits for the confirmation.
-      const page = payload.status === "FAILED" ? "failed" : "success";
-      window.location.assign(`/payment/${page}?ref=${apsClientReference}&slug=${slug}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not confirm the code. Please try again.");
       setIsSubmitting(false);
     }
   };
@@ -466,93 +387,6 @@ export default function QuickPayPage() {
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2L3 6v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V6l-9-4z" fill="rgba(31,153,96,0.2)" stroke="#1f9960" strokeWidth="1.5" /><path d="M9 12l2 2 4-4" stroke="#1f9960" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
                       <span style={{ fontSize: 11, color: "#6e7872" }}>Secured by Wave Mobile Money</span>
                     </div>
-                  </motion.div>
-                )}
-
-                {paymentMethod === "aps" && apsStep === "phone" && (
-                  <motion.div key="aps-phone" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
-                    <div style={{ marginBottom: 14 }}>
-                      <label style={labelStyle}>MOBILE NUMBER</label>
-                      <div style={{ position: "relative" }}>
-                        <span style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", color: "#56625b", fontSize: 14, fontWeight: 600, userSelect: "none" }}>
-                          +220
-                        </span>
-                        <input
-                          type="tel" placeholder="7XX XXXX"
-                          value={apsPhone}
-                          // Allow up to 10 raw digits so a leading 0 or an
-                          // accidentally re-typed 220 country code isn't cut
-                          // off mid-entry — normalizeApsMobile resolves the
-                          // final 7 digits at submit time.
-                          onChange={(e) => setApsPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                          style={{ ...inputStyle, paddingLeft: 62 }}
-                          onFocus={(e) => { e.target.style.borderColor = "rgba(201,122,6,0.5)"; }}
-                          onBlur={(e) => { e.target.style.borderColor = "rgba(21,32,26,0.1)"; }}
-                        />
-                      </div>
-                      <p style={{ fontSize: 11, color: "#6e7872", marginTop: 6 }}>
-                        APS will text a one-time code to this number to confirm the payment.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => void handleApsSendCode()}
-                      disabled={isSubmitting}
-                      style={{
-                        width: "100%", padding: "14px", borderRadius: 12, border: "none",
-                        background: isSubmitting ? "rgba(201,122,6,0.4)" : "linear-gradient(135deg, #c97a06, #d97706)",
-                        color: "#fff", fontSize: 16, fontWeight: 700,
-                        cursor: isSubmitting ? "not-allowed" : "pointer",
-                        boxShadow: isSubmitting ? "none" : "0 8px 24px rgba(201,122,6,0.3)",
-                        display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
-                        transition: "all 0.2s",
-                      }}
-                    >
-                      {isSubmitting ? "Sending code…" : "Send verification code"}
-                    </button>
-                    <p style={{ fontSize: 11, color: "#6e7872", textAlign: "center", marginTop: 12 }}>
-                      Secured by APS Mobile Money
-                    </p>
-                  </motion.div>
-                )}
-
-                {paymentMethod === "aps" && apsStep === "otp" && (
-                  <motion.div key="aps-otp" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
-                    <div style={{ marginBottom: 14 }}>
-                      <label style={labelStyle}>VERIFICATION CODE</label>
-                      <input
-                        type="text" inputMode="numeric" placeholder="6-digit code" maxLength={10}
-                        value={apsOtp}
-                        onChange={(e) => setApsOtp(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                        style={{ ...inputStyle, textAlign: "center", letterSpacing: "0.3em", fontSize: 20, fontWeight: 700 }}
-                        onFocus={(e) => { e.target.style.borderColor = "rgba(201,122,6,0.5)"; }}
-                        onBlur={(e) => { e.target.style.borderColor = "rgba(21,32,26,0.1)"; }}
-                      />
-                      <p style={{ fontSize: 11, color: "#6e7872", marginTop: 6 }}>
-                        Enter the code sent to +220{normalizeApsMobile(apsPhone) ?? apsPhone}.{" "}
-                        <button
-                          type="button"
-                          onClick={() => { setApsStep("phone"); setApsOtp(""); setError(null); }}
-                          style={{ background: "none", border: "none", padding: 0, color: "#c97a06", fontSize: 11, fontWeight: 600, cursor: "pointer", textDecoration: "underline" }}
-                        >
-                          Change number
-                        </button>
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => void handleApsConfirmCode()}
-                      disabled={isSubmitting}
-                      style={{
-                        width: "100%", padding: "14px", borderRadius: 12, border: "none",
-                        background: isSubmitting ? "rgba(201,122,6,0.4)" : "linear-gradient(135deg, #c97a06, #d97706)",
-                        color: "#fff", fontSize: 16, fontWeight: 700,
-                        cursor: isSubmitting ? "not-allowed" : "pointer",
-                        boxShadow: isSubmitting ? "none" : "0 8px 24px rgba(201,122,6,0.3)",
-                        display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
-                        transition: "all 0.2s",
-                      }}
-                    >
-                      {isSubmitting ? "Confirming…" : "Confirm payment"}
-                    </button>
                   </motion.div>
                 )}
 

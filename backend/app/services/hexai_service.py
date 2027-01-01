@@ -9,8 +9,8 @@ PAYMENT_TIMEOUT = httpx.Timeout(45, connect=5)
 
 class HexAIGatewayError(Exception):
     """Carries HPG's structured error (status/code/message) instead of a
-    flattened string, so callers — e.g. the APS OTP confirm step — can show
-    the donor an accurate, retryable message rather than a generic failure."""
+    flattened string, so callers can show the donor an accurate message
+    rather than a generic failure."""
 
     def __init__(self, status_code: int, code: str, message: str):
         self.status_code = status_code
@@ -22,7 +22,7 @@ class HexAIGatewayError(Exception):
 def _parse_gateway_error(response: httpx.Response) -> dict:
     """HPG error bodies have been observed in two shapes: {status, error:
     {code, message}} (per the published docs) and {status, code, message}
-    (what aps_api_error/waychit_api_error actually return) — handle both."""
+    (what waychit_api_error actually returns) — handle both."""
     body = response.json() if response.content else {}
     if not isinstance(body, dict):
         return {"code": "unknown_error", "message": response.text}
@@ -65,7 +65,6 @@ class HexAIPaymentService:
         success_url: str,
         error_url: str,
         provider: str | None = None,
-        customer_mobile: str | None = None,
         customer_email: str | None = None,
     ):
         # provider omitted entirely (not sent as None/empty) so the gateway's
@@ -75,17 +74,11 @@ class HexAIPaymentService:
             "currency": "GMD",
             "client_reference": client_reference,
             "customer_name": customer_name,
+            "success_url": success_url,
+            "error_url": error_url,
         }
-        # APS is collections-only, no redirect: the docs are explicit that
-        # success_url/error_url don't apply to it — the whole flow happens
-        # through the app + OTP, not a hosted-page bounce.
-        if provider != "APS":
-            payload["success_url"] = success_url
-            payload["error_url"] = error_url
         if provider:
             payload["provider"] = provider
-        if customer_mobile:
-            payload["customer_mobile"] = customer_mobile
         if customer_email:
             payload["customer_email"] = customer_email
 
@@ -100,26 +93,6 @@ class HexAIPaymentService:
                 raise HexAIGatewayError(status_code=response.status_code, **_parse_gateway_error(response))
 
             return response.json()
-
-    async def confirm_collection(self, transaction_id: str, otp: str, request_token: str) -> dict:
-        """Step 3 of the APS wallet+OTP flow: charge the wallet. Synchronous —
-        the response is the authoritative outcome (SUCCEEDED/FAILED), no
-        polling needed. Raises HexAIGatewayError (preserving HPG's code/
-        message, e.g. a wrong OTP) rather than a generic exception, so the
-        donor can be shown an accurate, retryable message."""
-        payload = {"otp": otp, "request_token": request_token}
-
-        async with httpx.AsyncClient(timeout=PAYMENT_TIMEOUT) as client:
-            response = await client.post(
-                f"{self.base_url}/collections/{transaction_id}/confirm",
-                json=payload,
-                headers=self.headers,
-            )
-
-            if response.status_code not in (200, 201):
-                raise HexAIGatewayError(status_code=response.status_code, **_parse_gateway_error(response))
-
-            return response.json() if response.content else {}
 
     async def get_collection_status(self, client_reference: str) -> dict:
         """Check the current status of a collection using the client reference."""

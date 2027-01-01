@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     
     # Fees & Commission
     # The gateway charges once, when the donation is collected: 2% on mobile
-    # money (Wave, APS) and 6% on cards. The rail decides the rate (see app/services/fees.py).
+    # money (Wave) and 6% on cards. The rail decides the rate (see app/services/fees.py).
     HEXAI_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_COLLECTION_FEE_PERCENT", "0.02"))
     HEXAI_CARD_COLLECTION_FEE_PERCENT: float = float(os.getenv("HEXAI_CARD_COLLECTION_FEE_PERCENT", "0.06"))
     # Minimum fee on a donation, by rail: an amount plus a share of the gift.

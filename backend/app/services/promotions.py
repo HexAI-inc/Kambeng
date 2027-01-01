@@ -4,7 +4,7 @@ docs/marketing module.txt §Promotions Engine). Every promo is a row in the
 
 Adaptation note: the spec's illustrative fee-calc code assumes a flat
 per-donation commission. This codebase's real fee model is different —
-HexAI takes a 2% collection fee at donation time (an external cost, not
+HexAI takes a collection fee at donation time (2% or 6%, an external cost, not
 Kambeng revenue), and Kambeng's actual commission is a fixed D10 GMD charged
 at *withdrawal* time (see app/api/routes/payments.py `/withdraw`). This
 engine is wired into those real touchpoints:
@@ -333,6 +333,16 @@ async def process_completion_rebate(db: AsyncSession, campaign: Campaign) -> Non
     already paid on this campaign's successful withdrawals."""
     promo = await get_active_promo_by_type(db, PromoType.MILESTONE_COMPLETION_REBATE)
     if not promo or not promo.rebate_pct:
+        return
+
+    # A refund can open a completed campaign again. It gets this rebate only once.
+    given = await db.execute(
+        select(PromoApplication.id)
+        .join(Promotion, PromoApplication.promotion_id == Promotion.id)
+        .where(PromoApplication.campaign_id == campaign.id, Promotion.promo_type == PromoType.MILESTONE_COMPLETION_REBATE.value)
+        .limit(1)
+    )
+    if given.first() is not None:
         return
 
     result = await db.execute(

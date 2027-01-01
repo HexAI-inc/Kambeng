@@ -55,6 +55,7 @@ class Job:
 def build_job_registry() -> list[Job]:
     # Imported here, after _load_all_models(), so mapper configuration succeeds.
     from app.services.campaign_audit import run_daily_campaign_audit
+    from app.services.fee_changes import send_fee_notices
     from app.services.kyc_reminder_service import send_pending_kyc_reminders
     from app.services.marketing_service import process_marketing_sequences
     from app.services.recurring_charge_service import process_recurring_charges
@@ -90,6 +91,12 @@ def build_job_registry() -> list[Job]:
             name="Nudge Organizers To Post Spending Receipts",
             func=send_receipt_reminders,
             trigger=CronTrigger(hour=9, minute=0, timezone="UTC"),
+        ),
+        Job(
+            id="send_fee_notices",
+            name="Email Users About Fee Changes",
+            func=send_fee_notices,
+            trigger=CronTrigger(minute="*/5", timezone="UTC"),
         ),
     ]
 

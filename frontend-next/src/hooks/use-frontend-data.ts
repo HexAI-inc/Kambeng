@@ -37,6 +37,10 @@ import {
   AdminSearchResponse,
   CountsResponse,
   FilterOptionsResponse,
+  FeeChangeList,
+  FeeComparison,
+  FeeRail,
+  FeesResponse,
   HomeFeedResponse,
   KYCStatusResponse,
   ClassBoard,
@@ -1356,6 +1360,58 @@ export function useDeleteCampaignProof() {
       queryClient.invalidateQueries({ queryKey: ["campaign-proofs", slug] });
     },
   });
+}
+
+// ===== Fees =====
+
+export function useFees() {
+  return useQuery({
+    queryKey: ["fees"],
+    queryFn: async () => {
+      const response = await api.get<FeesResponse>("/fees");
+      return response.data;
+    },
+  });
+}
+
+export function useFeeChanges() {
+  return useQuery({
+    queryKey: ["admin-fee-changes"],
+    refetchInterval: 60_000, // the worker sends the emails in the background
+    queryFn: async () => {
+      const response = await api.get<FeeChangeList>("/admin/fee-changes");
+      return response.data;
+    },
+  });
+}
+
+function useFeeChangeMutation<T>(send: (input: T) => Promise<unknown>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: send,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["fees"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-fee-changes"] });
+    },
+  });
+}
+
+export function usePreviewFeeChange() {
+  return useMutation({
+    mutationFn: async (params: { rail: FeeRail; new_percent: number }) => {
+      const response = await api.get<FeeComparison>("/admin/fee-changes/preview", { params });
+      return response.data;
+    },
+  });
+}
+
+export function useScheduleFeeChange() {
+  return useFeeChangeMutation((input: { rail: FeeRail; new_percent: number; starts_on: string }) =>
+    api.post("/admin/fee-changes", input));
+}
+
+export function useCancelFeeChange() {
+  return useFeeChangeMutation((changeId: number) => api.post(`/admin/fee-changes/${changeId}/cancel`));
 }
 
 // ===== Commissions & Revenue Management =====

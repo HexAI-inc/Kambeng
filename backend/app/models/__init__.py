@@ -2,6 +2,7 @@ from app.models.campaign import Campaign, CampaignMode, CampaignStatus, Campaign
 from app.models.campaign_adjustment import CampaignBalanceAdjustment
 from app.models.campaign_goal import CampaignGoal, GoalStatus
 from app.models.donation import Donation
+from app.models.fee_change import FeeChange, FeeNotice
 from app.models.organization import Organization, OrganizationMember, OrgVerification, WithdrawalRequest
 from app.models.payout import Payout
 from app.models.promotion import Promotion, PromoApplication, PromoType
@@ -20,6 +21,8 @@ __all__ = [
 	"CampaignGoal",
 	"GoalStatus",
 	"Donation",
+	"FeeChange",
+	"FeeNotice",
 	"Organization",
 	"OrgVerification",
 	"OrganizationMember",

@@ -9,12 +9,13 @@ from app.models.campaign import Campaign, CampaignMode, CampaignStatus
 from app.models.campaign_goal import CampaignGoal, GoalStatus
 from app.models.donation import Donation
 from app.models.ledger import TransactionLedger, TransactionStatus
-from app.services.fees import collection_fee as fee_for_collection
+from app.services.fee_changes import collection_rule
+from app.services.fees import rail_of
 from app.services.money import floor_dalasi
 
 logger = logging.getLogger(__name__)
 
-ResolutionSource = Literal["WEBHOOK", "MANUAL_ADMIN", "APS_CONFIRM"]
+ResolutionSource = Literal["WEBHOOK", "MANUAL_ADMIN"]
 TerminalDonationStatus = Literal["SUCCEEDED", "FAILED"]
 
 
@@ -62,12 +63,14 @@ async def reconcile_donation_status(
     campaign_just_completed: Campaign | None = None
     goal_just_completed: tuple[Campaign, str] | None = None
 
-    if previous_status in {"SUCCEEDED", "FAILED"} and previous_status != target_status:
+    if previous_status in {"SUCCEEDED", "FAILED", "REFUNDED"} and previous_status != target_status:
         raise DonationTransitionConflictError(
             f"Donation {client_reference!r} is already finalized as {previous_status}"
         )
 
     if not idempotent:
+        # Read the fee rule before the donation changes, so it is saved in one go.
+        rule = await collection_rule(db, rail_of(donation.provider), at=donation.created_at)
         reconciled_at = _now_utc()
         donation.status = target_status
         donation.reconciliation_source = source
@@ -93,12 +96,15 @@ async def reconcile_donation_status(
             # Record net_received (what actually lands in our HexAI wallet) so that
             # available_balance = amount_raised - net_payouts is accurate.
             #
-            # The rate is the rail's, not a flat platform number: card
-            # donations run over Waychit at 6%, mobile money at 2%. Both land
-            # on a whole dalasi — everything rounds down, so nobody is charged
-            # for bututs they can't see.
-            collection_fee = fee_for_collection(donation.amount, donation.provider)
+            # The rate is the rail's, not a flat platform number, and it is the
+            # one in force when the donor started the payment: a donation
+            # started before a fee change keeps the old rate even when it is
+            # paid after it. The fee is a whole dalasi, rounded as that rule
+            # says. It is stored on the donation, so a later rate change never
+            # alters what this one was charged.
+            collection_fee = rule.fee(donation.amount)
             net_received = floor_dalasi(donation.amount - collection_fee)
+            donation.collection_fee = collection_fee
 
             # Update ledger to reflect the actual net amount and fee breakdown
             # — this always reflects the real settlement with HexAI, regardless

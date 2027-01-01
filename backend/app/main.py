@@ -15,7 +15,7 @@ import uuid
 from app.core.config import settings
 from app.core.media_signing import is_private_media, verify_signed_query
 from app.core.logging_config import LOG_FILE_PATH, clear_request_context, get_logger, set_request_context
-from app.api.routes import admin, aliases, auth, campaign_updates, campaigns, fraud_report_notification_emails, gateway_audit, goals, kyc, marketing, organizations, moderation, payments, profiles, promotions, reviews, search, subscriptions, uploads, utils, webhooks, websockets, kyc_notification_emails
+from app.api.routes import admin, aliases, auth, campaign_updates, campaigns, fee_changes, fraud_report_notification_emails, gateway_audit, goals, kyc, marketing, organizations, moderation, payments, profiles, promotions, reviews, search, subscriptions, uploads, utils, webhooks, websockets, kyc_notification_emails
 import psutil
 
 
@@ -150,6 +150,7 @@ from app.api.routes import media as media_router
 app.include_router(media_router.router, prefix="/api")
 app.include_router(aliases.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")
+app.include_router(fee_changes.router, prefix="/api")
 app.include_router(websockets.router)
 app.include_router(moderation.router, prefix="/api")
 app.include_router(search.router, prefix="/api")

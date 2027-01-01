@@ -12,6 +12,7 @@ import { isAxiosError } from "axios";
 import { AppButton, AppCard, AppForm, AppInput, AppSelect, useAppFeedback } from "@/components/ui";
 import { useCreateCampaign } from "@/hooks/use-create-campaign";
 import { CampaignClassificationFields } from "@/components/campaigns/campaign-classification-fields";
+import { FeeChangeNotice } from "@/components/fees/fee-change-notice";
 import { BeneficiaryFields } from "@/components/campaigns/beneficiary-fields";
 import { useMyOrganizations } from "@/hooks/use-frontend-data";
 import type { CampaignDiscoveryItem } from "@/types/frontend";
@@ -229,7 +230,9 @@ export function CampaignCreatePage({ variant }: CampaignCreatePageProps) {
           </Link>
         </motion.div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.1fr) minmax(320px, 0.9fr)", gap: 16, alignItems: "start" }}>
+        <FeeChangeNotice />
+
+        <div className="create-campaign-grid" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.1fr) minmax(320px, 0.9fr)", gap: 16, alignItems: "start" }}>
           <motion.div {...fadeUp(0.06)} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <AppCard
               title="Why this flow works"
@@ -259,7 +262,7 @@ export function CampaignCreatePage({ variant }: CampaignCreatePageProps) {
             </AppCard>
           </motion.div>
 
-          <motion.div {...fadeUp(0.1)}>
+          <motion.div {...fadeUp(0.1)} className="create-campaign-form">
             <AppCard title="Campaign details" style={{ background: "#ffffff", borderColor: "rgba(21,32,26,0.07)" }}>
               <AppForm layout="vertical" onFinish={onSubmit}>
                 <Controller
@@ -429,6 +432,12 @@ export function CampaignCreatePage({ variant }: CampaignCreatePageProps) {
           </motion.div>
         </div>
       </div>
+      <style>{`
+        @media (max-width: 900px) {
+          .create-campaign-grid { grid-template-columns: minmax(0, 1fr) !important; }
+          .create-campaign-form { order: -1; }
+        }
+      `}</style>
     </div>
   );
 }

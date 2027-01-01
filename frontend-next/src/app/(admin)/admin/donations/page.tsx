@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { useAdminSuccessfulDonations } from "@/hooks/use-frontend-data";
+import { fmtDate } from "@/lib/fmt";
 import type { AdminDonation } from "@/types/frontend";
 
 const BLUE = "#14784a";
@@ -21,6 +22,7 @@ function StatusChip({ status }: { status: string }) {
     approved:  { color: GREEN,     bg: "#e9f5ef", border: "rgba(31,153,96,0.25)" },
     completed: { color: BLUE,      bg: "#e8f2ed", border: "rgba(20,120,74,0.2)" },
     rejected:  { color: RED,       bg: "#fdecec",  border: "rgba(239,68,68,0.25)" },
+    refunded:  { color: "#56625b", bg: "rgba(21,32,26,0.06)", border: "rgba(21,32,26,0.12)" },
   };
   const cfg = map[s] ?? map.pending;
   return <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", padding: "3px 9px", borderRadius: 20, color: cfg.color, background: cfg.bg, border: `1px solid ${cfg.border}` }}>{status}</span>;
@@ -56,7 +58,7 @@ export default function DonationsPage() {
           <div className="admin-kpi-grid" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 2, background: "#fff", border: "1px solid rgba(21,32,26,0.07)", borderRadius: 12, overflow: "hidden" }}>
             {[
               { label: "Successful", value: String(completedCount), color: GREEN },
-              { label: "Failed or pending", value: String(rows.length - completedCount), color: "#56625b" },
+              { label: "Refunded", value: String(rows.length - completedCount), color: "#56625b" },
               { label: "Total loaded", value: String(rows.length), color: "#15201a" },
             ].map(({ label, value, color }, i, arr) => (
               <div key={label} style={{ padding: "12px 18px", borderRight: i < arr.length - 1 ? "1px solid rgba(21,32,26,0.05)" : "none" }}>
@@ -91,13 +93,13 @@ export default function DonationsPage() {
                   <div data-label="Reference" style={{ fontSize: 11, fontFamily: "monospace", color: "#56625b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.client_reference}</div>
                   <div data-label="Campaign" style={{ fontSize: 13, color: "#15201a", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.campaign_title}</div>
                   <div data-label="Donor" style={{ fontSize: 12, color: "#56625b" }}>{d.donor_name || "Anonymous"}</div>
-                  <div data-label="Amount" style={{ fontSize: 13, fontWeight: 700, color: GREEN }}>{d.amount.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span style={{ fontSize: 10, color: "#6e7872" }}>GMD</span></div>
+                  <div data-label="Amount" style={{ fontSize: 13, fontWeight: 700, color: d.refunded_at ? "#56625b" : GREEN }}>{d.amount.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span style={{ fontSize: 10, color: "#6e7872" }}>GMD</span></div>
                   <div data-label="Status"><StatusChip status={d.status} /></div>
                   <div data-label="Source" style={{ fontSize: 12, color: "#6e7872" }}>{d.reconciliation_source || "—"}</div>
                   <div data-label="Review">
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <button onClick={() => router.push(`/admin/campaigns/${d.campaign_id}/view`)} style={btnStyle("default")}>Campaign</button>
-                      <span style={{ fontSize: 11, color: "#6e7872", padding: "5px 0" }}>Successful</span>
+                      <span style={{ fontSize: 11, color: "#6e7872", padding: "5px 0" }}>{d.refunded_at ? `Refunded on ${fmtDate(d.refunded_at)}` : "Successful"}</span>
                     </div>
                   </div>
                 </div>

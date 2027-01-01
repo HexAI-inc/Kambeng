@@ -254,13 +254,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div style={{ maxWidth: 280 }}>
                 <Logo />
                 <p style={{ color: "#626d66", fontSize: 14, marginTop: 14, lineHeight: 1.75 }}>
-                  Gambia&apos;s most transparent way to give — powered by Wave, APS Mobile Money, and secure card payments.
+                  Gambia&apos;s most transparent way to give — powered by Wave and secure card payments.
                 </p>
                 {/* Payment method logos */}
                 <div style={{ display: "flex", gap: 8, marginTop: 16, alignItems: "center" }}>
                   {[
                     { label: "Wave", color: "#14784a", bg: "#e8f2ed", border: "rgba(20,120,74,0.2)" },
-                    { label: "APS", color: "#c97a06", bg: "#faf2e6", border: "rgba(201,122,6,0.2)" },
                     { label: "Visa", color: "#4f46e5", bg: "#eff0fe", border: "rgba(99,102,241,0.2)" },
                   ].map(({ label, color, bg, border }) => (
                     <span key={label} style={{ fontSize: 10, fontWeight: 700, padding: "3px 8px", borderRadius: 6, color, background: bg, border: `1px solid ${border}`, letterSpacing: "0.05em" }}>{label}</span>

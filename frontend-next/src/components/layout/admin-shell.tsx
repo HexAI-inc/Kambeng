@@ -11,7 +11,7 @@ import {
   FileProtectOutlined, BankOutlined, WarningOutlined, MailOutlined, AlertOutlined,
   MenuOutlined, CloseOutlined, LogoutOutlined, SwapOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, NotificationOutlined, GiftOutlined,
-  ApiOutlined, RiseOutlined,
+  ApiOutlined, RiseOutlined, DollarOutlined,
 } from "@ant-design/icons";
 
 const BLUE = "#14784a";
@@ -42,6 +42,7 @@ const NAV: NavSection[] = [
       { key: "reconciliations", label: "Reconciliations", href: "/admin/reconciliations", icon: ReconciliationOutlined },
       { key: "gateway", label: "Gateway", href: "/admin/gateway", icon: ApiOutlined },
       { key: "commissions", label: "Commissions", href: "/admin/commissions", icon: PercentageOutlined },
+      { key: "fees", label: "Fees", href: "/admin/fees", icon: DollarOutlined },
       { key: "payouts", label: "Payouts", href: "/admin/payouts", icon: WalletOutlined },
       { key: "auditlogs", label: "Audit Logs", href: "/admin/audit-logs", icon: AuditOutlined },
       { key: "reports", label: "Reports", href: "/admin/reports", icon: BarChartOutlined },

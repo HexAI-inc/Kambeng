@@ -26,7 +26,7 @@ export function DonationsTable({ rows, showCampaign }: { rows: OverviewDonation[
         { key: "r", label: "Rail", render: (d) => railLabel(d.provider), width: "110px" },
         { key: "a", label: "Amount", render: (d) => money(d.amount), align: "right", width: "100px" },
         { key: "n", label: "Net", render: (d) => d.status === "SUCCEEDED" ? money(d.net) : "—", align: "right", width: "90px" },
-        { key: "s", label: "Status", render: (d) => <span title={d.reconciliation_reason ?? undefined}><StatusChip status={d.status} />{d.reconciliation_source && <div className="ov-faint">{humanize(d.reconciliation_source)}</div>}</span>, width: "110px" },
+        { key: "s", label: "Status", render: (d) => <span title={d.reconciliation_reason ?? undefined}><StatusChip status={d.status} />{d.refunded_at ? <div className="ov-faint">on {fmtDate(d.refunded_at)}</div> : d.reconciliation_source && <div className="ov-faint">{humanize(d.reconciliation_source)}</div>}</span>, width: "110px" },
         { key: "f", label: "Reference", render: (d) => <span className="ov-mono">{d.client_reference}</span>, width: "140px" },
       ]}
     />

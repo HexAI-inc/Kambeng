@@ -69,6 +69,7 @@ def _donation_row(d: Donation) -> dict:
         "reconciliation_source": d.reconciliation_source,
         "reconciliation_reason": d.reconciliation_reason,
         "reconciled_at": d.reconciled_at,
+        "refunded_at": d.refunded_at,
         "created_at": d.created_at,
     }
 
@@ -109,6 +110,7 @@ def _donation_stats(donations: list[Donation]) -> dict:
         "succeeded": status_counts.get("SUCCEEDED", 0),
         "pending": status_counts.get("PENDING", 0),
         "failed": status_counts.get("FAILED", 0),
+        "refunded": status_counts.get("REFUNDED", 0),
         "unique_donors": len(donors),
         "anonymous_gifts": sum(1 for d in succeeded if not d.user_id and not d.donor_email),
         "gross": gross,

@@ -21,8 +21,6 @@ from app.models.campaign_goal import CampaignGoal, GoalStatus
 from app.models.donation import Donation
 from app.models.recurring_donation import RecurringDonation
 from app.schemas.donation import (
-    ApsConfirmRequest,
-    ApsConfirmResponse,
     DonationCreate,
     DonationManualApproveRequest,
     DonationManualRejectRequest,
@@ -47,6 +45,7 @@ from app.services.payment_reconciliation import (
     reconcile_donation_status,
 )
 from app.services.campaign_audit import adjustments_by_campaign, payout_debit, stored_total_is_backed
+from app.services.donation_refunds import refund_donation
 from app.services.fees import withdrawal_fee
 from app.services.money import floor_dalasi, split_whole_dalasi
 from app.services.payout_service import apply_payout_status, normalize_gateway_status
@@ -211,6 +210,9 @@ async def initiate_donation(
     or Waychit Card via `provider`). Works anonymously; a logged-in donor
     gets the donation linked to their account for giving history."""
     
+    if donation_in.provider == "aps":
+        raise HTTPException(status_code=400, detail="APS payments are no longer available. Please donate with Wave or card.")
+
     # 1. Verify the campaign exists and is active
     result = await db.execute(select(Campaign).where(Campaign.id == donation_in.campaign_id))
     campaign = result.scalars().first()
@@ -237,7 +239,7 @@ async def initiate_donation(
     success_url = f"{frontend_base}/payment/success?ref={client_reference}&slug={campaign.slug}"
     error_url = f"{frontend_base}/payment/failed?ref={client_reference}&slug={campaign.slug}"
 
-    # HPG expects rail identifiers uppercase (WAVE|APS|WAYCHIT_CARD); omit
+    # HPG expects rail identifiers uppercase (WAVE|WAYCHIT_CARD); omit
     # entirely for "wave" so the gateway's own default applies unchanged.
     gateway_provider = donation_in.provider.upper() if donation_in.provider and donation_in.provider != "wave" else None
 
@@ -249,7 +251,6 @@ async def initiate_donation(
             success_url=success_url,
             error_url=error_url,
             provider=gateway_provider,
-            customer_mobile=donation_in.customer_mobile if donation_in.provider == "aps" else None,
             customer_email=donation_in.customer_email,
         )
     except HexAIGatewayError as exc:
@@ -260,7 +261,6 @@ async def initiate_donation(
         raise HTTPException(status_code=500, detail=str(e))
 
     gateway_data = hexai_response.get("data", {})
-    next_action = gateway_data.get("next_action") or {}
 
     # 4. If HexAI succeeds, NOW we save the PENDING donation to the DB
     new_donation = Donation(
@@ -276,7 +276,6 @@ async def initiate_donation(
         status="PENDING",
         provider=donation_in.provider or "wave",
         gateway_transaction_id=gateway_data.get("transaction_id"),
-        gateway_request_token=next_action.get("request_token"),
     )
     db.add(new_donation)
 
@@ -313,75 +312,10 @@ async def initiate_donation(
     return {
         "client_reference": client_reference,
         "redirect_url": gateway_data.get("redirect_url"),
-        # APS has no redirect — the frontend switches to an OTP-entry step
-        # when it sees this instead of a redirect_url.
-        "otp_required": next_action.get("type") == "confirm_otp",
         "campaign_slug": campaign.slug,
     }
 
 
-@router.post("/aps/confirm", response_model=ApsConfirmResponse)
-async def confirm_aps_donation(
-    payload: ApsConfirmRequest,
-    db: AsyncSession = Depends(get_db),
-):
-    """Step 3 of the APS wallet+OTP flow: charge the wallet with the code the
-    donor was texted. Synchronous — HPG's response is authoritative, so we
-    reconcile immediately rather than waiting on the backup webhook."""
-    result = await db.execute(select(Donation).where(Donation.client_reference == payload.client_reference))
-    donation = result.scalars().first()
-    if not donation:
-        raise HTTPException(status_code=404, detail="Donation not found")
-    if donation.provider != "aps":
-        raise HTTPException(status_code=400, detail="This donation was not initiated via APS")
-    if not donation.gateway_transaction_id or not donation.gateway_request_token:
-        raise HTTPException(status_code=400, detail="No pending OTP confirmation for this donation")
-    if donation.status != "PENDING":
-        # Already resolved (e.g. by the backup webhook) — report the current
-        # state instead of erroring, so a slow/duplicate confirm is harmless.
-        return ApsConfirmResponse(status=donation.status, client_reference=donation.client_reference)
-
-    try:
-        confirm_response = await hexai_service.confirm_collection(
-            transaction_id=donation.gateway_transaction_id,
-            otp=payload.otp,
-            request_token=donation.gateway_request_token,
-        )
-    except HexAIGatewayError as exc:
-        # Wrong/expired OTP etc — surface HPG's message so the donor can retry.
-        raise HTTPException(status_code=400, detail=exc.message)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-    gateway_status = str(confirm_response.get("data", {}).get("status") or "").upper()
-    if gateway_status not in ("SUCCEEDED", "FAILED"):
-        raise HTTPException(status_code=502, detail=f"Unexpected status from gateway: {gateway_status or 'none'}")
-
-    try:
-        reconciled = await reconcile_donation_status(
-            db,
-            client_reference=payload.client_reference,
-            target_status=gateway_status,
-            source="APS_CONFIRM",
-            reason="aps_otp_confirmed",
-        )
-    except DonationNotFoundError:
-        raise HTTPException(status_code=404, detail="Donation not found")
-    except DonationTransitionConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-
-    logger.info(
-        "APS donation confirmed",
-        extra={
-            "action": "aps_confirm",
-            "client_reference": payload.client_reference,
-            "status": gateway_status,
-        },
-    )
-    return ApsConfirmResponse(status=reconciled["new_status"], client_reference=payload.client_reference)
-    
-    
-    
 def resolve_payout_destination(campaign: Campaign, owner: User) -> tuple[str, str | None, str | None]:
     """(wave number, recipient name, reason withdrawals are blocked or None).
 
@@ -546,7 +480,7 @@ async def execute_withdrawal(
     if net_amount < 1:
         raise HTTPException(
             status_code=400,
-            detail=f"Withdrawal amount too small. After fees ({hexai_fee:.0f} GMD HexAI + {platform_commission:.0f} GMD platform) you would receive less than 1 GMD. Minimum withdrawal: {hexai_fee + platform_commission + 1:.0f} GMD"
+            detail=f"Withdrawal amount too small. After {hexai_fee + platform_commission:.0f} GMD in fees you would receive less than 1 GMD. Minimum withdrawal: {hexai_fee + platform_commission + 1:.0f} GMD"
         )
 
     # 4.5 The payment rail refuses payouts carrying butut precision — a net of
@@ -954,6 +888,9 @@ async def get_donation_status(
                     source="WEBHOOK",
                     reason=f"hexai_poll_{hexai_status.lower()}",
                 )
+                await db.refresh(donation)
+            elif hexai_status == "REFUNDED":
+                await refund_donation(db, client_reference=client_reference)
                 await db.refresh(donation)
 
             logger.info(

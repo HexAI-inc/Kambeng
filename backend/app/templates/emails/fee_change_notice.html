@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+
+{% block preheader %}From {{ start }} the fee on {{ rail }} donations is {{ new_fee }}.{% endblock %}
+{% block eyebrow %}Fee change{% endblock %}
+{% block heading %}The fee on {{ rail }} donations changes on {{ start }}{% endblock %}
+{% block intro %}The fee is taken from each donation when it comes in. Until {{ start }} nothing changes.{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <div class="detail">
+      <div class="detail-label">Fee now</div>
+      <div class="detail-value">{{ old_fee }}</div>
+    </div>
+    <div style="height:10px"></div>
+    <div class="detail">
+      <div class="detail-label">Fee from {{ start }}</div>
+      <div class="detail-value">{{ new_fee }}</div>
+    </div>
+    {%- for example in examples %}
+    <div style="height:10px"></div>
+    <div class="detail">
+      <div class="detail-label">Example: a donation of {{ "{:,.0f}".format(example.donation) }} GMD</div>
+      <div class="detail-value">
+        {%- if example.before == example.after %}The campaign still gets {{ "{:,.0f}".format(example.after) }} GMD
+        {%- else %}The campaign gets {{ "{:,.0f}".format(example.after) }} GMD instead of {{ "{:,.0f}".format(example.before) }} GMD{% endif -%}
+      </div>
+    </div>
+    {%- endfor %}
+  </div>
+{% endblock %}
+
+{% block footer %}Donations started before {{ start }} keep the old fee. You don't have to do anything. We send this notice to everyone with a Kambeng account.{% endblock %}

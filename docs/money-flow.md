@@ -24,7 +24,7 @@ All fees are configured in [backend/app/core/config.py](../backend/app/core/conf
 | Setting | Default | Applied |
 |---|---|---|
 | `HEXAI_COLLECTION_FEE_PERCENT` | 2% | Deducted by HPG from every successful **mobile-money donation** (Wave; past APS donations paid the same) before it lands in the platform wallet |
-| `HEXAI_CARD_COLLECTION_FEE_PERCENT` | 6% | The same, for **card donations**, which run over Waychit |
+| `HEXAI_CARD_COLLECTION_FEE_PERCENT` | 6% | The same, for **card donations**, which run over Waychit. It goes to **8%** on 18 January 2027; see [The card fee goes to 8%](#the-card-fee-goes-to-8) |
 | `HEXAI_MINIMUM_COLLECTION_FEE_GMD`, `HEXAI_MINIMUM_COLLECTION_FEE_PERCENT` | D1, 0 | Minimum fee on a mobile-money donation: an amount plus a share of the gift. Counts from the first announced change of that rail |
 | `HEXAI_CARD_MINIMUM_COLLECTION_FEE_GMD`, `HEXAI_CARD_MINIMUM_COLLECTION_FEE_PERCENT` | D1, 5% | The same, for card donations |
 | `HEXAI_WITHDRAWAL_FEE_PERCENT` | 0 | The gateway does not charge payouts, so no gateway fee comes off a **withdrawal** (organizer or admin-commission) |
@@ -49,12 +49,20 @@ The two collection rates above are only the **starting** rates. An admin changes
 
 An announced fee is the percentage or the rail's minimum fee, whichever is higher, **rounded up** to the dalasi. It keeps the minimum it was announced with, so a later change of those settings needs a new announcement. To bring only the rounding and the minimum to a rail, announce the percentage it already has. Until a rail's first change starts, its fee rounds down and has no minimum.
 
-| Donation | Mobile money 2%: before, after | Card: 6% before, 7% after |
+| Donation | Mobile money 2%: before, after | Card: 6% before, 8% after |
 |---|---|---|
 | D10 | D0, D1 | D0, D2 |
 | D25 | D0, D1 | D1, D3 |
-| D125 | D2, D3 | D7, D9 |
-| D1,000 | D20, D20 | D60, D70 |
+| D125 | D2, D3 | D7, D10 |
+| D1,000 | D20, D20 | D60, D80 |
+
+### The card fee goes to 8%
+
+From **18 January 2027** the gateway (HPG) charges one fixed fee: 2% on Wave and **8% on cards**. Kambeng passes that on, so card donations go from 6% to 8% on the same day. The change is announced on the admin page Fees and starts by itself.
+
+- **Both start on the same day.** If the gateway is first, Kambeng pays the difference on every card donation. If Kambeng is first, campaigns pay more than the gateway takes.
+- **Do not change `HEXAI_CARD_COLLECTION_FEE_PERCENT`.** That would charge 8% at once, without the 14 days' notice our terms promise.
+- Only one change per rail can wait at a time. To announce another, cancel the waiting one first.
 
 ### Whole dalasi, always
 
@@ -81,13 +89,13 @@ Because gross amounts arrive whole and every fee is whole, `gross == net + fees`
 
 **Worked example — donor gives D2,000; organizer later withdraws it:**
 
-| | Card | Wave |
-|---|---|---|
-| Donor pays | D2,000 | D2,000 |
-| Gateway fee at collection (6% / 2%) | −D120 | −D40 |
-| Credited to campaign (`amount_raised`) | D1,880 | D1,960 |
-| Kambeng commission at withdrawal (flat) | −D10 | −D10 |
-| Organizer receives on Wave | **D1,870** | **D1,950** |
+| | Card, 6% (until the change) | Card, 8% (after it) | Wave, 2% |
+|---|---|---|---|
+| Donor pays | D2,000 | D2,000 | D2,000 |
+| Gateway fee at collection | −D120 | −D160 | −D40 |
+| Credited to campaign (`amount_raised`) | D1,880 | D1,840 | D1,960 |
+| Kambeng commission at withdrawal (flat) | −D10 | −D10 | −D10 |
+| Organizer receives on Wave | **D1,870** | **D1,830** | **D1,950** |
 
 ## 3. Reference prefixes — how transactions are routed
 
@@ -270,7 +278,7 @@ Supporting records: `admin_audit_logs` (manual approvals/overrides/commission wi
 Ordered by risk:
 
 1. **Unpaid recurring links accumulate as PENDING donations** with PENDING ledger rows, indistinguishable at a glance from payment failures. Consider expiring them after N days.
-2. **Fee assumptions are config, not contract.** The 2% and 6% figures mirror what HPG currently charges. If HPG changes a rate and the env vars don't move in lockstep, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
+2. **Fee assumptions are config, not contract.** The fee on each rail has to be the same as what HPG charges. If HPG changes a rate and no matching change is announced here for the same day, `amount_raised` silently drifts from wallet reality. The reconciliation script is the safety net.
 
 **Fixed 2026-07-12** (kept here for history):
 

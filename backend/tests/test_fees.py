@@ -38,7 +38,7 @@ def test_card_and_wave_donation_fees():
     assert FeeRule(0.02).fee(1000) == 20.0
 
 
-@pytest.mark.parametrize("rail, rate", [("card", 0.07), ("card", 0.06), ("mobile_money", 0.02)])
+@pytest.mark.parametrize("rail, rate", [("card", 0.08), ("card", 0.06), ("mobile_money", 0.02)])
 def test_an_announced_fee_covers_the_percentage_and_the_minimum(rail, rate):
     """Whole dalasi, never below either of the two, and never a full dalasi
     more than the higher one."""
@@ -53,7 +53,7 @@ def test_an_announced_fee_covers_the_percentage_and_the_minimum(rail, rate):
 @pytest.mark.parametrize(
     "rail, rate, fees",
     [
-        ("card", 0.07, {10: 2, 25: 3, 50: 4, 100: 7, 125: 9, 1000: 70}),
+        ("card", 0.08, {10: 2, 25: 3, 50: 4, 100: 8, 125: 10, 1000: 80, 2000: 160}),
         ("mobile_money", 0.02, {10: 1, 25: 1, 50: 1, 51: 2, 100: 2, 125: 3, 1000: 20}),
     ],
 )
@@ -64,7 +64,7 @@ def test_announced_fees(rail, rate, fees):
 def test_the_minimum_fee_is_a_setting_per_rail(monkeypatch):
     monkeypatch.setattr(settings, "HEXAI_CARD_MINIMUM_COLLECTION_FEE_GMD", 4.0)
     monkeypatch.setattr(settings, "HEXAI_CARD_MINIMUM_COLLECTION_FEE_PERCENT", 0.0)
-    assert announced_rule("card", 0.07).fee(10) == 4.0
+    assert announced_rule("card", 0.08).fee(10) == 4.0
     assert announced_rule("mobile_money", 0.02).fee(10) == 1.0
 
 
